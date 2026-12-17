@@ -35,8 +35,43 @@ interface PriceFetchResult {
   outcome: PriceFetchOutcome;
 }
 
+/**
+ * Company profile from Finnhub's free /stock/profile2 endpoint.
+ * shareOutstanding and marketCapitalization are reported by Finnhub
+ * in MILLIONS (of shares / USD) — the field names say so explicitly
+ * so no caller has to remember the unit. country is the HQ country
+ * code (e.g. "US"); industry is Finnhub's finnhubIndustry label.
+ * Any field Finnhub does not provide is null, never invented.
+ */
+interface CompanyProfile {
+  symbol: string;
+  name: string | null;
+  country: string | null;
+  industry: string | null;
+  currency: string | null;
+  sharesOutstandingMillions: number | null;
+  marketCapMillions: number | null;
+  timestamp: number;
+}
+
+interface ProfileFetchResult {
+  symbol: string;
+  profile: CompanyProfile | null;
+  outcome: PriceFetchOutcome;
+}
+
 class StockPriceService {
   private cache: Map<string, CachedPrice> = new Map();
+  private profileCache: Map<string, CompanyProfile> = new Map();
+  // Profiles (shares outstanding, country, industry) change slowly —
+  // quarterly at most — so they are cached for 7 days, unlike the
+  // 4-hour price cache. This keeps profile fetches from competing
+  // with the daily price refresh for Finnhub's 60-calls/minute quota:
+  // after the first load, a full watchlist needs zero profile calls
+  // for a week. Cached in localStorage like prices; no Supabase
+  // schema change, and a missing/stale profile only blanks the
+  // market-cap column — it can never break a valuation row.
+  private readonly PROFILE_CACHE_DURATION = 7 * 24 * 60 * 60 * 1000;
   private readonly CACHE_DURATION = 4 * 60 * 60 * 1000; // 4 hours in milliseconds
   private readonly API_KEY = import.meta.env.VITE_FINNHUB_API_KEY;
   private readonly BASE_URL = 'https://finnhub.io/api/v1';
@@ -61,6 +96,40 @@ class StockPriceService {
   constructor() {
     // Load cache from localStorage on initialization
     this.loadCacheFromStorage();
+    this.loadProfileCacheFromStorage();
+  }
+
+  private loadProfileCacheFromStorage() {
+    try {
+      const stored = localStorage.getItem('companyProfileCache');
+      if (stored) {
+        const data = JSON.parse(stored);
+        this.profileCache = new Map(Object.entries(data));
+      }
+    } catch (error) {
+      console.warn('Failed to load company profile cache from localStorage:', error);
+    }
+  }
+
+  private saveProfileCacheToStorage() {
+    try {
+      const cacheObj = Object.fromEntries(this.profileCache);
+      localStorage.setItem('companyProfileCache', JSON.stringify(cacheObj));
+    } catch (error) {
+      console.warn('Failed to save company profile cache to localStorage:', error);
+    }
+  }
+
+  /** Cached profiles for the given symbols (fresh or stale), keyed by
+   *  uppercase symbol. Lets the UI paint market caps immediately on
+   *  load while any refresh happens in the background. */
+  getCachedCompanyProfiles(symbols: string[]): Record<string, CompanyProfile> {
+    const result: Record<string, CompanyProfile> = {};
+    symbols.forEach(symbol => {
+      const cached = this.profileCache.get(symbol.toUpperCase());
+      if (cached) result[symbol.toUpperCase()] = cached;
+    });
+    return result;
   }
 
   private loadCacheFromStorage() {
@@ -286,6 +355,106 @@ class StockPriceService {
     return results;
   }
 
+  /**
+   * Fetch one company profile from Finnhub /stock/profile2, sharing
+   * the price fetcher's rate limiter so profile + price calls together
+   * never exceed the free plan's 60/minute. Fresh cached profiles
+   * (under 7 days) return without a network call. A rate-limited
+   * symbol is reported as such (no call made) for the caller to retry
+   * after the minute window clears, exactly like prices. An empty
+   * Finnhub response (unknown symbol) is 'failed', not retried.
+   */
+  async fetchCompanyProfile(symbol: string): Promise<ProfileFetchResult> {
+    const normalizedSymbol = symbol.toUpperCase();
+    const cached = this.profileCache.get(normalizedSymbol);
+    if (cached && Date.now() - cached.timestamp < this.PROFILE_CACHE_DURATION) {
+      return { symbol: normalizedSymbol, profile: cached, outcome: 'updated' };
+    }
+    if (!this.API_KEY) {
+      console.error('No Finnhub API key provided. Add VITE_FINNHUB_API_KEY to your .env file');
+      return { symbol: normalizedSymbol, profile: cached ?? null, outcome: 'failed' };
+    }
+    if (!this.tryReserveMinuteSlot()) {
+      return { symbol: normalizedSymbol, profile: cached ?? null, outcome: 'rate-limited' };
+    }
+    try {
+      const url = `${this.BASE_URL}/stock/profile2?symbol=${normalizedSymbol}&token=${this.API_KEY}`;
+      const response = await this.rateLimitedFetch(url);
+      if (response.status === 429) {
+        return { symbol: normalizedSymbol, profile: cached ?? null, outcome: 'rate-limited' };
+      }
+      if (!response.ok) {
+        console.error('Profile API response not ok:', response.status, response.statusText);
+        return { symbol: normalizedSymbol, profile: cached ?? null, outcome: 'failed' };
+      }
+      const data = await response.json();
+      if (!data || data.error || (!data.ticker && !data.name)) {
+        // Finnhub returns {} for symbols it has no profile for.
+        return { symbol: normalizedSymbol, profile: cached ?? null, outcome: 'failed' };
+      }
+      const positiveOrNull = (value: unknown): number | null =>
+        typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
+      const profile: CompanyProfile = {
+        symbol: normalizedSymbol,
+        name: typeof data.name === 'string' && data.name ? data.name : null,
+        country: typeof data.country === 'string' && data.country ? data.country : null,
+        industry: typeof data.finnhubIndustry === 'string' && data.finnhubIndustry ? data.finnhubIndustry : null,
+        currency: typeof data.currency === 'string' && data.currency ? data.currency : null,
+        sharesOutstandingMillions: positiveOrNull(data.shareOutstanding),
+        marketCapMillions: positiveOrNull(data.marketCapitalization),
+        timestamp: Date.now()
+      };
+      this.profileCache.set(normalizedSymbol, profile);
+      this.saveProfileCacheToStorage();
+      return { symbol: normalizedSymbol, profile, outcome: 'updated' };
+    } catch (error) {
+      console.error(`Failed to fetch company profile for ${normalizedSymbol}:`, error);
+      return { symbol: normalizedSymbol, profile: cached ?? null, outcome: 'failed' };
+    }
+  }
+
+  /**
+   * Fetch profiles for many symbols. Rate-limited symbols are retried
+   * in the background after the minute window clears (up to 3 rounds),
+   * so a first load of a 70+ stock watchlist fills in over ~2 minutes
+   * without ever bursting the quota; later loads are served from the
+   * 7-day cache. onUpdate fires after each round with every profile
+   * known so far, so the UI can fill rows in progressively. Resolves
+   * with the final map; never rejects.
+   */
+  async fetchCompanyProfiles(
+    symbols: string[],
+    onUpdate?: (profiles: Record<string, CompanyProfile>) => void
+  ): Promise<Record<string, CompanyProfile>> {
+    const uniqueSymbols = [...new Set(symbols.map(s => s.toUpperCase()))];
+    const known: Record<string, CompanyProfile> = this.getCachedCompanyProfiles(uniqueSymbols);
+    let pending = uniqueSymbols.filter(symbol => {
+      const cached = this.profileCache.get(symbol);
+      return !cached || Date.now() - cached.timestamp >= this.PROFILE_CACHE_DURATION;
+    });
+    for (let round = 0; round < 3 && pending.length > 0; round++) {
+      if (round > 0) {
+        // Wait out the Finnhub minute window before retrying.
+        await new Promise(resolve => setTimeout(resolve, this.MINUTE_WINDOW_MS + 1000));
+      }
+      const queue = [...pending];
+      const rateLimited: string[] = [];
+      const workers = Array.from({ length: this.MAX_CONCURRENT_REQUESTS }, async () => {
+        while (queue.length > 0) {
+          const symbol = queue.shift();
+          if (!symbol) return;
+          const result = await this.fetchCompanyProfile(symbol);
+          if (result.profile) known[symbol] = result.profile;
+          if (result.outcome === 'rate-limited') rateLimited.push(symbol);
+        }
+      });
+      await Promise.all(workers);
+      pending = rateLimited;
+      onUpdate?.({ ...known });
+    }
+    return known;
+  }
+
   clearCache() {
     this.cache.clear();
     localStorage.removeItem('stockPriceCache');
@@ -303,4 +472,4 @@ class StockPriceService {
 }
 
 export const stockPriceService = new StockPriceService();
-export type { StockPrice, GetPriceOptions, PriceFetchResult, PriceFetchOutcome };
+export type { StockPrice, GetPriceOptions, PriceFetchResult, PriceFetchOutcome, CompanyProfile, ProfileFetchResult };

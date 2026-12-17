@@ -24,6 +24,17 @@ export interface DCFInputs {
   baseMetricPerShare: number;
   desiredReturn: number;
   growthRates: number[];
+  /** Annual change in shares outstanding, in percent per year.
+   *  Positive = dilution (more shares, lower per-share fair value);
+   *  negative = buybacks (fewer shares, higher per-share fair value).
+   *  Optional and defaults to 0, so rows saved before this field
+   *  existed keep exactly their old fair values. Stored in the saved
+   *  row's dcf_inputs JSONB with the other DCF inputs — no schema
+   *  change. Caution: per-share base metrics (EPS, FCF/share) may
+   *  already embed expected dilution/buybacks in analyst estimates,
+   *  so a non-zero rate can double-count; it is an explicit,
+   *  opt-in assumption, never auto-filled. */
+  shareCountChangeRate?: number;
   projectedPrices?: number[];
   bearCase?: DCFScenarioInputs;
   bullCase?: DCFScenarioInputs;

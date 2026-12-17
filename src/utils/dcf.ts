@@ -40,6 +40,9 @@ interface ScenarioMathInputs {
   valuationMultiple: number;
   currentPrice: number;
   desiredReturn: number;
+  /** Annual share-count change in percent: positive = dilution,
+   *  negative = buybacks. Undefined/NaN means 0 (no effect). */
+  shareCountChangeRate?: number;
 }
 
 // Shared DCF math for one case (base, bear or bull): compound the base
@@ -51,10 +54,24 @@ function computeResults(inputs: ScenarioMathInputs): DCFResults {
   // Calculate projected values and prices for 5 years
   let currentMetricValue = inputs.baseMetricPerShare;
 
+  // Share-count adjustment: if the share count changes by r% a year,
+  // the share count in year Y is current x (1 + r)^Y, so each future
+  // per-share value scales by current/future shares = 1 / (1 + r)^Y.
+  // Dilution (r > 0) lowers per-share fair value; buybacks (r < 0)
+  // raise it. At the default r = 0 the factor is exactly 1 and every
+  // result is identical to the pre-feature math. The projected metric
+  // itself is left unadjusted (it is the business-level per-share
+  // metric as entered); only the projected PRICE carries the factor,
+  // so terminal value, fair value, CAGR and buy target all inherit it.
+  const shareRate = Number.isFinite(inputs.shareCountChangeRate)
+    ? (inputs.shareCountChangeRate as number) / 100
+    : 0;
+
   for (let year = 0; year < 5; year++) {
     const growthRate = inputs.growthRates[year] / 100;
     currentMetricValue = currentMetricValue * (1 + growthRate);
-    const projectedPrice = currentMetricValue * inputs.valuationMultiple;
+    const shareFactor = Math.pow(1 + shareRate, year + 1);
+    const projectedPrice = (currentMetricValue * inputs.valuationMultiple) / shareFactor;
 
     projectedValues.push(currentMetricValue);
     projectedPrices.push(projectedPrice);
@@ -107,7 +124,8 @@ export function getScenarioResults(inputs: DCFInputs, scenario: DCFScenarioName)
       growthRates: inputs.growthRates,
       valuationMultiple: inputs.valuationMultiple,
       currentPrice: inputs.currentPrice,
-      desiredReturn: inputs.desiredReturn
+      desiredReturn: inputs.desiredReturn,
+      shareCountChangeRate: inputs.shareCountChangeRate
     });
   }
   const valid = getValidScenario(scenario === 'bear' ? inputs.bearCase : inputs.bullCase);
@@ -117,7 +135,10 @@ export function getScenarioResults(inputs: DCFInputs, scenario: DCFScenarioName)
     growthRates: valid.growthRates,
     valuationMultiple: valid.valuationMultiple,
     currentPrice: inputs.currentPrice,
-    desiredReturn: inputs.desiredReturn
+    desiredReturn: inputs.desiredReturn,
+    // One share-count assumption shared by all cases, like the base
+    // metric and desired return.
+    shareCountChangeRate: inputs.shareCountChangeRate
   });
 }
 
@@ -189,12 +210,20 @@ export function calculateDCF(inputs: DCFInputs): { results: DCFResults; warnings
     }
   });
 
+  if (Number.isFinite(inputs.shareCountChangeRate) && Math.abs(inputs.shareCountChangeRate as number) > 10) {
+    warnings.push({
+      type: 'growth',
+      message: 'Share count change above 10%/yr is extreme — please double-check (positive = dilution, negative = buybacks)'
+    });
+  }
+
   const results = computeResults({
     baseMetricPerShare: inputs.baseMetricPerShare,
     growthRates: inputs.growthRates,
     valuationMultiple: inputs.valuationMultiple,
     currentPrice: inputs.currentPrice,
-    desiredReturn: inputs.desiredReturn
+    desiredReturn: inputs.desiredReturn,
+    shareCountChangeRate: inputs.shareCountChangeRate
   });
 
   return { results, warnings };

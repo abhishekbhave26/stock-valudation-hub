@@ -29,6 +29,9 @@ export default function StockInput({ onCalculate, loading }: StockInputProps) {
     baseMetricPerShare: 0,
     desiredReturn: 15,
     growthRates: [15, 12, 10, 8, 6],
+    // Default 0 = no dilution/buyback adjustment; fair values are
+    // unchanged until a non-zero rate is entered deliberately.
+    shareCountChangeRate: 0,
     category: [],
     region: []
   });
@@ -321,6 +324,25 @@ export default function StockInput({ onCalculate, loading }: StockInputProps) {
                 step="0.01"
                 required
               />
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-2">
+                Share Count Change (%/yr)
+              </label>
+              <input
+                type="number"
+                value={formData.shareCountChangeRate ?? 0}
+                onChange={(e) => handleInputChange('shareCountChangeRate', parseFloat(e.target.value))}
+                className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                placeholder="e.g., -2 for buybacks, 3 for dilution"
+                step="0.1"
+              />
+              <p className="text-xs text-gray-500 mt-1">
+                Positive = dilution (lowers per-share fair value); negative = buybacks (raises it).
+                0 = no effect. Caution: per-share metrics (EPS, FCF/share) may already embed
+                expected dilution/buybacks — a non-zero rate can double-count.
+              </p>
             </div>
           </div>
         </div>

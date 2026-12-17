@@ -6,6 +6,9 @@ import { formatCurrency, formatPercentage, MIN_CAGR_YEARS } from '../utils/dcf';
 import { format } from 'date-fns';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, LineChart, Line, AreaChart, Area, PieChart, Pie, Cell } from 'recharts';
 import { useAuth } from '../hooks/useAuth';
+import { stockPriceService } from '../services/stockPriceService';
+import type { CompanyProfile } from '../services/stockPriceService';
+import { buildAllocationSlices } from '../utils/companyProfile';
 
 type PortfolioAnalyticsProps = {
   isDarkMode?: boolean;
@@ -164,6 +167,10 @@ type MonthEndSummary = {
 export default function PortfolioAnalytics({ isDarkMode = false }: PortfolioAnalyticsProps) {
   const { user } = useAuth();
   const [portfolioStocks, setPortfolioStocks] = useState<PortfolioStock[]>([]);
+  // Finnhub company profiles by uppercase ticker, for the country /
+  // industry allocation pies. Cached 7 days in localStorage (shared
+  // with the watchlist); holdings without a profile group as Unknown.
+  const [companyProfiles, setCompanyProfiles] = useState<Record<string, CompanyProfile>>({});
   const [loadingPortfolio, setLoadingPortfolio] = useState(false);
   const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
   const [loadingSnapshots, setLoadingSnapshots] = useState(false);
@@ -185,6 +192,20 @@ export default function PortfolioAnalytics({ isDarkMode = false }: PortfolioAnal
     loadPortfolio();
     loadSnapshots();
   }, [user]);
+
+  // Profiles for the country/industry pies: paint from cache, fill
+  // missing ones in the background (rate-limit aware service).
+  const profileTickerKey = portfolioStocks.map(stock => stock.ticker.toUpperCase()).sort().join(',');
+  useEffect(() => {
+    if (!profileTickerKey) return;
+    const tickers = profileTickerKey.split(',');
+    setCompanyProfiles(prev => ({ ...stockPriceService.getCachedCompanyProfiles(tickers), ...prev }));
+    let cancelled = false;
+    stockPriceService.fetchCompanyProfiles(tickers, profiles => {
+      if (!cancelled) setCompanyProfiles(prev => ({ ...prev, ...profiles }));
+    });
+    return () => { cancelled = true; };
+  }, [profileTickerKey]);
 
   useEffect(() => {
     if (snapshots.length === 0) {
@@ -408,6 +429,20 @@ export default function PortfolioAnalytics({ isDarkMode = false }: PortfolioAnal
       return snapshotRow;
     });
   const allocationColors = ['#2563eb', '#16a34a', '#f97316', '#7c3aed', '#0ea5e9'];
+  const profilePieColors = ['#2563eb', '#16a34a', '#f97316', '#7c3aed', '#0ea5e9', '#db2777', '#65a30d', '#0891b2', '#9333ea', '#ea580c', '#0d9488', '#b45309'];
+  // Country / industry allocation, weighted by current position value
+  // (same basis as the allocation chart). Holdings whose Finnhub
+  // profile has not loaded or lacks the field group as Unknown.
+  const countryAllocation = buildAllocationSlices(
+    portfolioStocks.map(stock => ({ ticker: stock.ticker, value: stock.totalValue || 0 })),
+    companyProfiles,
+    'country'
+  );
+  const industryAllocation = buildAllocationSlices(
+    portfolioStocks.map(stock => ({ ticker: stock.ticker, value: stock.totalValue || 0 })),
+    companyProfiles,
+    'industry'
+  );
   const baseSnapshot = snapshotsById[baseSnapshotId];
   const compareSnapshot = snapshotsById[compareSnapshotId];
   const baseHoldings = holdingsBySnapshotId[baseSnapshotId] ?? [];
@@ -1043,6 +1078,70 @@ export default function PortfolioAnalytics({ isDarkMode = false }: PortfolioAnal
                 </ResponsiveContainer>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {portfolioStocks.length > 0 && (
+        <div className="bg-white rounded-xl shadow-lg p-6">
+          <div className="flex items-center gap-3 mb-4">
+            <BarChart3 className="w-5 h-5 text-purple-600" />
+            <h3 className="text-lg font-semibold text-gray-800">Allocation by Country &amp; Industry</h3>
+          </div>
+          <p className="text-xs text-gray-500 mb-4">
+            Weighted by current position value. Country and industry come from Finnhub company
+            profiles; holdings without profile data group as Unknown.
+          </p>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {[
+              { title: 'By Country', data: countryAllocation },
+              { title: 'By Industry', data: industryAllocation }
+            ].map(({ title, data }) => (
+              <div key={title}>
+                <p className="text-sm font-medium text-gray-700 mb-3">{title}</p>
+                <div className="h-64">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <PieChart>
+                      <Pie
+                        data={data}
+                        dataKey="weightPercent"
+                        nameKey="name"
+                        cx="50%"
+                        cy="50%"
+                        outerRadius={80}
+                        label={({ name, weightPercent }) => `${name} ${weightPercent.toFixed(1)}%`}
+                      >
+                        {data.map((slice, idx) => (
+                          <Cell key={`cell-${slice.name}`} fill={profilePieColors[idx % profilePieColors.length]} />
+                        ))}
+                      </Pie>
+                      <Tooltip
+                        formatter={(value, name, item) => [
+                          `${(value as number).toFixed(2)}% (${formatCurrency((item?.payload?.value ?? 0) as number)})`,
+                          name
+                        ]}
+                      />
+                    </PieChart>
+                  </ResponsiveContainer>
+                </div>
+                <div className="mt-2 space-y-1">
+                  {data.map((slice, idx) => (
+                    <div key={slice.name} className="flex justify-between text-sm">
+                      <span className="flex items-center gap-2 text-gray-700">
+                        <span
+                          className="inline-block w-3 h-3 rounded-sm"
+                          style={{ backgroundColor: profilePieColors[idx % profilePieColors.length] }}
+                        />
+                        {slice.name}
+                      </span>
+                      <span className="font-medium text-gray-900">
+                        {slice.weightPercent.toFixed(1)}% · {formatCurrency(slice.value)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
           </div>
         </div>
       )}
