@@ -1,12 +1,51 @@
 import type { CompanyProfile } from '../services/stockPriceService';
 
 /**
+ * ADR ratio implied by a Finnhub profile, or null when it cannot be
+ * determined. Finnhub's shareOutstanding is the TOTAL share count
+ * (ordinary shares for foreign issuers), while the watchlist price
+ * is the US-listed ADR/ADS price. When one ADR represents several
+ * ordinary shares, shares x ADR price overstates market cap by
+ * exactly that ratio — e.g. TSM: 25.93B ordinary shares x ~$353 ADR
+ * price = $9.17T, but each ADR is 5 ordinary shares, so the true
+ * cap is ~$1.83T. Finnhub's own marketCapitalization is already
+ * correct in USD, so the ratio of (shares x price) to Finnhub's cap
+ * reveals the ADR ratio: ~1 for ordinary listings (small drift as
+ * the price moves since Finnhub computed its cap), ~5 for TSM.
+ * Returns 1 when no correction is needed, the ratio when it is
+ * clearly an integer or reciprocal (2, 5, 1/2, ...), and null when
+ * the figures disagree in a way that is not an ADR ratio — in that
+ * case Finnhub's cap is trusted over shares x price.
+ */
+export function getAdrRatio(
+  profile: CompanyProfile | undefined | null,
+  currentPrice: number
+): number | null {
+  if (!profile?.sharesOutstandingMillions || !profile.marketCapMillions || currentPrice <= 0) {
+    return null;
+  }
+  const impliedCapMillions = profile.sharesOutstandingMillions * currentPrice;
+  const ratio = impliedCapMillions / profile.marketCapMillions;
+  if (!Number.isFinite(ratio) || ratio <= 0) return null;
+  // Price drift since Finnhub computed its cap easily explains
+  // +/-25%; anything inside that band needs no correction.
+  if (ratio >= 0.75 && ratio <= 1.33) return 1;
+  const candidates = [2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 1 / 2, 1 / 3, 1 / 4, 1 / 5, 1 / 10];
+  for (const candidate of candidates) {
+    if (Math.abs(ratio - candidate) / candidate <= 0.15) return candidate;
+  }
+  return null;
+}
+
+/**
  * Market cap in USD for a profile at a given current price.
  * Finnhub's profile2 reports shareOutstanding and
- * marketCapitalization in MILLIONS. Prefer shares x current price so
- * the figure moves with the live price the watchlist already shows;
- * fall back to Finnhub's own marketCapitalization (as of whenever
- * they last computed it) when shares or price are unusable. Null
+ * marketCapitalization in MILLIONS. Prefer shares x current price
+ * (corrected for any ADR ratio, see getAdrRatio) so the figure
+ * moves with the live price the watchlist already shows; fall back
+ * to Finnhub's own marketCapitalization (already correct in USD,
+ * as of whenever they last computed it) when shares/price are
+ * unusable or disagree with Finnhub's cap in a non-ADR way. Null
  * when neither is available — never an invented number.
  */
 export function getMarketCap(
@@ -15,12 +54,39 @@ export function getMarketCap(
 ): number | null {
   if (!profile) return null;
   if (profile.sharesOutstandingMillions && profile.sharesOutstandingMillions > 0 && currentPrice > 0) {
-    return profile.sharesOutstandingMillions * 1_000_000 * currentPrice;
+    const ratio = getAdrRatio(profile, currentPrice);
+    if (ratio !== null) {
+      return (profile.sharesOutstandingMillions * 1_000_000 * currentPrice) / ratio;
+    }
+    if (!profile.marketCapMillions) {
+      return profile.sharesOutstandingMillions * 1_000_000 * currentPrice;
+    }
   }
   if (profile.marketCapMillions && profile.marketCapMillions > 0) {
     return profile.marketCapMillions * 1_000_000;
   }
   return null;
+}
+
+/**
+ * Shares-outstanding label consistent with the price shown: for an
+ * ADR representing several ordinary shares, show the ADR-equivalent
+ * count (so shares x price = the market cap above it) and put the
+ * total ordinary count in the tooltip.
+ */
+export function getSharesOutstandingLabel(
+  profile: CompanyProfile | undefined | null,
+  currentPrice: number
+): { text: string; title: string | undefined } {
+  const shares = profile?.sharesOutstandingMillions;
+  const ratio = getAdrRatio(profile, currentPrice);
+  if (shares && ratio !== null && ratio > 1) {
+    return {
+      text: `${formatSharesOutstanding(shares / ratio).replace(' shares', ' ADR shares')}`,
+      title: `${formatSharesOutstanding(shares)} total; 1 ADR = ${ratio} ordinary shares`,
+    };
+  }
+  return { text: formatSharesOutstanding(shares), title: undefined };
 }
 
 /** Compact USD for market caps: $3.42T, $812.5B, $45.2M, $900K. */
