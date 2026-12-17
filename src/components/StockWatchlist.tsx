@@ -5,6 +5,8 @@ import { supabase } from '../lib/supabase';
 import { formatCurrency, formatPercentage, getPerformanceColor, calculateDCF, getScenarioResults, normalizeScenarioInputs } from '../utils/dcf';
 import { DCFInputs, DCFScenarioName } from '../types';
 import { stockPriceService } from '../services/stockPriceService';
+import type { CompanyProfile } from '../services/stockPriceService';
+import { getMarketCap, formatCompactUsd, formatSharesOutstanding } from '../utils/companyProfile';
 import {
   enqueueRateLimitedSymbols,
   loadPersistedPriceQueue,
@@ -335,6 +337,8 @@ interface StockWatchlistRowProps {
   /** All recorded closes, keyed by uppercase ticker — the stable state
    *  reference, so passing it doesn't defeat memoization. */
   priceHistory: Record<string, { price: number; recordedAt: string }[]>;
+  /** Finnhub company profile (shares outstanding etc.), when loaded. */
+  profile?: CompanyProfile;
   /** True when this row's recent-closes history is expanded. */
   isHistoryExpanded: boolean;
   onToggleHistory: (stockId: string) => void;
@@ -353,6 +357,7 @@ const StockWatchlistRow = memo(function StockWatchlistRow({
   priceUpdateFailed,
   priceUpdatePending,
   priceHistory,
+  profile,
   isHistoryExpanded,
   onToggleHistory,
   onToggleFavorite,
@@ -447,6 +452,19 @@ const StockWatchlistRow = memo(function StockWatchlistRow({
         {priceUpdatePending && (
           <div className="text-xs text-blue-600">Updating…</div>
         )}
+      </td>
+      <td className="px-3 sm:px-6 py-4 whitespace-nowrap">
+        {(() => {
+          const marketCap = getMarketCap(profile, stock.currentPrice);
+          return marketCap !== null ? (
+            <>
+              <div className="text-sm font-medium text-gray-900">{formatCompactUsd(marketCap)}</div>
+              <div className="text-xs text-gray-500">{formatSharesOutstanding(profile?.sharesOutstandingMillions)}</div>
+            </>
+          ) : (
+            <span className="text-sm text-gray-400" title="Company profile not loaded yet — fills in automatically from Finnhub">—</span>
+          );
+        })()}
       </td>
       <td className="px-3 sm:px-6 py-4 whitespace-nowrap">
         <div className="flex items-center gap-1">
@@ -570,7 +588,7 @@ const StockWatchlistRow = memo(function StockWatchlistRow({
     </tr>
     {isHistoryExpanded && (
       <tr className="bg-gray-50">
-        <td colSpan={10} className="px-3 sm:px-6 py-3">
+        <td colSpan={11} className="px-3 sm:px-6 py-3">
           <div className="text-xs text-gray-600">
             <span className="font-medium text-gray-800">Recent recorded closes: </span>
             {recentCloses.length === 0 ? (
@@ -595,7 +613,7 @@ export default function StockWatchlist() {
   const { user } = useAuth();
   const [stocks, setStocks] = useState<SavedStock[]>([]);
   const [loading, setLoading] = useState(false);
-  const [sortBy, setSortBy] = useState<'ticker' | 'expectedReturn' | 'dayChange' | 'cagr' | 'growthCagr' | 'valGrowth' | 'status' | 'lastUpdated' | 'valuation' | 'category' | 'region'>('cagr');
+  const [sortBy, setSortBy] = useState<'ticker' | 'expectedReturn' | 'dayChange' | 'cagr' | 'growthCagr' | 'valGrowth' | 'status' | 'lastUpdated' | 'valuation' | 'category' | 'region' | 'marketCap'>('cagr');
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
   // Which DCF case the watchlist displays (base by default). Persisted so
   // the toggle survives reloads; base-case storage is untouched.
@@ -654,6 +672,11 @@ export default function StockWatchlist() {
   // Populated by a single batched query in loadStocks; used for the
   // Day Change column and the expandable recent-closes row.
   const [priceHistory, setPriceHistory] = useState<Record<string, { price: number; recordedAt: string }[]>>({});
+  // Finnhub company profiles by uppercase ticker (shares outstanding,
+  // market cap, country, industry). Seeded from the 7-day localStorage
+  // cache so market caps paint immediately; missing/stale profiles
+  // fill in in the background (rate-limit aware, see stockPriceService).
+  const [companyProfiles, setCompanyProfiles] = useState<Record<string, CompanyProfile>>({});
   const [expandedHistory, setExpandedHistory] = useState<Set<string>>(new Set());
 
   const PRICE_HISTORY_LIMIT = 1000;
@@ -811,6 +834,24 @@ export default function StockWatchlist() {
     loadStocks();
   }, [loadStocks]);
 
+  // Company profiles for the Market Cap column. Paint from the 7-day
+  // cache first, then fill missing/stale profiles in the background;
+  // the service paces itself under Finnhub's 60/min limit and retries
+  // rate-limited tickers after the window clears, so this never blocks
+  // the table or the price refresh. Keyed on the ticker set so price
+  // updates (which replace row objects) don't retrigger it.
+  const profileTickerKey = stocks.map(stock => stock.ticker.toUpperCase()).sort().join(',');
+  useEffect(() => {
+    if (!profileTickerKey) return;
+    const tickers = profileTickerKey.split(',');
+    setCompanyProfiles(prev => ({ ...stockPriceService.getCachedCompanyProfiles(tickers), ...prev }));
+    let cancelled = false;
+    stockPriceService.fetchCompanyProfiles(tickers, profiles => {
+      if (!cancelled) setCompanyProfiles(prev => ({ ...prev, ...profiles }));
+    });
+    return () => { cancelled = true; };
+  }, [profileTickerKey]);
+
   // Cancel any running queue drain when the component unmounts, so a
   // stale drain can't write state after the page is gone.
   useEffect(() => {
@@ -863,7 +904,9 @@ export default function StockWatchlist() {
       investorRelationsLink: stock.dcf_inputs?.investorRelationsLink || '',
       // Normalize to arrays: older rows hold a single string (or "N/A").
       category: normalizeStringList(stock.dcf_inputs?.category),
-      region: normalizeStringList(stock.dcf_inputs?.region)
+      region: normalizeStringList(stock.dcf_inputs?.region),
+      // Rows saved before this field existed default to 0 (no effect).
+      shareCountChangeRate: stock.dcf_inputs?.shareCountChangeRate ?? 0
     };
     setEditForm(formData);
 
@@ -1248,6 +1291,9 @@ export default function StockWatchlist() {
           Category: stock.categories.join('; '),
           Region: stock.regions.join('; '),
           'Current Price': stock.currentPrice,
+          'Market Cap': getMarketCap(companyProfiles[stock.ticker.toUpperCase()], stock.currentPrice) ?? '',
+          'Shares Outstanding (M)': companyProfiles[stock.ticker.toUpperCase()]?.sharesOutstandingMillions ?? '',
+          'Share Count Change (%/yr)': '',
           'Desired Return (%)': '',
           'Valuation Metric': '',
           'Valuation Multiple': '',
@@ -1288,6 +1334,9 @@ export default function StockWatchlist() {
         Category: stock.categories.join('; '),
         Region: stock.regions.join('; '),
         'Current Price': stock.currentPrice,
+        'Market Cap': getMarketCap(companyProfiles[stock.ticker.toUpperCase()], stock.currentPrice) ?? '',
+        'Shares Outstanding (M)': companyProfiles[stock.ticker.toUpperCase()]?.sharesOutstandingMillions ?? '',
+        'Share Count Change (%/yr)': resolvedInputs.shareCountChangeRate ?? 0,
         'Desired Return (%)': resolvedInputs.desiredReturn,
         'Valuation Metric': resolvedInputs.valuationMetric,
         'Valuation Multiple': resolvedInputs.valuationMultiple,
@@ -1566,6 +1615,24 @@ export default function StockWatchlist() {
         case 'valuation':
           comparison = (getCurrentValuation(b)?.value ?? 0) - (getCurrentValuation(a)?.value ?? 0);
           break;
+        case 'marketCap': {
+          // Largest market cap first in descending mode, smallest first
+          // in ascending mode. A stock whose profile has not loaded yet
+          // (market cap null) always sorts to the bottom, in both
+          // directions — same pre-flip trick as dayChange.
+          const aCap = getMarketCap(companyProfiles[a.ticker.toUpperCase()], a.currentPrice);
+          const bCap = getMarketCap(companyProfiles[b.ticker.toUpperCase()], b.currentPrice);
+          if (aCap === null && bCap === null) {
+            comparison = 0;
+          } else if (aCap === null) {
+            comparison = sortDirection === 'desc' ? 1 : -1;
+          } else if (bCap === null) {
+            comparison = sortDirection === 'desc' ? -1 : 1;
+          } else {
+            comparison = bCap - aCap;
+          }
+          break;
+        }
         case 'category':
           // Sort key is the alphabetically-first category (see
           // firstSortedValue) so multi-value stocks sort deterministically.
@@ -1579,7 +1646,7 @@ export default function StockWatchlist() {
       }
       
       return sortDirection === 'desc' ? comparison : -comparison;
-    }), [stocks, searchTerm, filterBy, filters, sortBy, sortDirection, displayScenario, priceHistory]);
+    }), [stocks, searchTerm, filterBy, filters, sortBy, sortDirection, displayScenario, priceHistory, companyProfiles]);
 
   // Categories actually present on the watchlist, for the filter dropdown.
   // Built from the loaded rows so user-typed categories show up too.
@@ -1734,6 +1801,21 @@ export default function StockWatchlist() {
                         className="w-full px-3 py-2 border border-gray-300 rounded focus:ring-2 focus:ring-blue-500"
                         step="0.01"
                       />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">Share Count Change (%/yr)</label>
+                      <input
+                        type="number"
+                        value={editForm.shareCountChangeRate ?? 0}
+                        onChange={(e) => handleEditFormChange('shareCountChangeRate', parseFloat(e.target.value))}
+                        className="w-full px-3 py-2 border border-gray-300 rounded focus:ring-2 focus:ring-blue-500"
+                        step="0.1"
+                      />
+                      <p className="text-xs text-gray-500 mt-1">
+                        Positive = dilution (lowers per-share fair value); negative = buybacks (raises it).
+                        0 = no effect. Caution: per-share metrics (EPS, FCF/share) may already embed
+                        expected dilution/buybacks — a non-zero rate can double-count.
+                      </p>
                     </div>
                   </div>
                 </div>
@@ -2224,6 +2306,7 @@ export default function StockWatchlist() {
                     <option value="status">Sort: Status</option>
                     <option value="lastUpdated">Sort: Updated</option>
                     <option value="valuation">Sort: Valuation</option>
+                    <option value="marketCap">Sort: Market Cap</option>
                   </select>
                   <button
                     type="button"
@@ -2727,6 +2810,7 @@ export default function StockWatchlist() {
               <tr>
                 <th className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider bg-gray-50">Stock</th>
                 <th className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider bg-gray-50">Current Price</th>
+                <th className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider bg-gray-50">Market Cap</th>
                 <th className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider bg-gray-50">Day Change</th>
                 <th className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider bg-gray-50">CAGR</th>
                 <th className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider bg-gray-50">Growth CAGR</th>
@@ -2746,6 +2830,7 @@ export default function StockWatchlist() {
                   priceUpdateFailed={failedPriceTickers.includes(stock.ticker.toUpperCase())}
                   priceUpdatePending={pendingPriceTickers.includes(stock.ticker.toUpperCase())}
                   priceHistory={priceHistory}
+                  profile={companyProfiles[stock.ticker.toUpperCase()]}
                   isHistoryExpanded={expandedHistory.has(stock.id!)}
                   onToggleHistory={toggleHistoryExpansion}
                   onToggleFavorite={toggleFavorite}
