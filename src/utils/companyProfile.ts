@@ -8,19 +8,36 @@ import type { CompanyProfile } from '../services/stockPriceService';
  * ordinary shares, shares x ADR price overstates market cap by
  * exactly that ratio — e.g. TSM: 25.93B ordinary shares x ~$353 ADR
  * price = $9.17T, but each ADR is 5 ordinary shares, so the true
- * cap is ~$1.83T. Finnhub's own marketCapitalization is already
- * correct in USD, so the ratio of (shares x price) to Finnhub's cap
- * reveals the ADR ratio: ~1 for ordinary listings (small drift as
- * the price moves since Finnhub computed its cap), ~5 for TSM.
- * Returns 1 when no correction is needed, the ratio when it is
- * clearly an integer or reciprocal (2, 5, 1/2, ...), and null when
- * the figures disagree in a way that is not an ADR ratio — in that
- * case Finnhub's cap is trusted over shares x price.
+ * cap is ~$1.83T.
+ *
+ * Finnhub's own marketCapitalization cannot be trusted to reveal
+ * the ratio: for TSM it is the TWD market cap mislabeled as USD
+ * (~NT$53T), so (shares x ADR price) / Finnhub cap came out ~0.17
+ * and an earlier version of this code matched it to the reciprocal
+ * candidate 1/5 — dividing by 1/5 multiplied the cap by 5 and
+ * displayed $45.9T. So: known ADR ratios (ordinary shares per ADR)
+ * are tabled explicitly and checked first; the implied/Finnhub
+ * ratio is only used when it exceeds 1 (shares x price overstates
+ * vs a plausible USD cap) and lands near an integer >= 2.
+ * Reciprocal candidates are never accepted. A ratio well below 1
+ * means Finnhub's cap is in local currency or otherwise not USD —
+ * it is ignored and shares x price is used uncorrected (ratio 1),
+ * which is no worse than the pre-ADR-fix display.
+ * Returns null only when shares x price overstates Finnhub's cap
+ * by a non-integer factor, in which case Finnhub's cap is trusted.
  */
+const KNOWN_ADR_RATIOS: Record<string, number> = {
+  // 1 ADR = 5 ordinary shares; Finnhub shareOutstanding is the
+  // 25.93B ordinary count and its marketCapitalization is in TWD.
+  TSM: 5,
+};
+
 export function getAdrRatio(
   profile: CompanyProfile | undefined | null,
   currentPrice: number
 ): number | null {
+  const known = profile?.symbol ? KNOWN_ADR_RATIOS[profile.symbol.toUpperCase()] : undefined;
+  if (known) return known;
   if (!profile?.sharesOutstandingMillions || !profile.marketCapMillions || currentPrice <= 0) {
     return null;
   }
@@ -28,9 +45,11 @@ export function getAdrRatio(
   const ratio = impliedCapMillions / profile.marketCapMillions;
   if (!Number.isFinite(ratio) || ratio <= 0) return null;
   // Price drift since Finnhub computed its cap easily explains
-  // +/-25%; anything inside that band needs no correction.
-  if (ratio >= 0.75 && ratio <= 1.33) return 1;
-  const candidates = [2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 1 / 2, 1 / 3, 1 / 4, 1 / 5, 1 / 10];
+  // +/-25%; anything inside that band needs no correction. Well
+  // below 1, Finnhub's cap is not a USD figure (see above) — ignore
+  // it rather than "correcting" in the wrong direction.
+  if (ratio <= 1.33) return 1;
+  const candidates = [2, 3, 4, 5, 6, 8, 10, 12, 15, 20];
   for (const candidate of candidates) {
     if (Math.abs(ratio - candidate) / candidate <= 0.15) return candidate;
   }
@@ -43,9 +62,10 @@ export function getAdrRatio(
  * marketCapitalization in MILLIONS. Prefer shares x current price
  * (corrected for any ADR ratio, see getAdrRatio) so the figure
  * moves with the live price the watchlist already shows; fall back
- * to Finnhub's own marketCapitalization (already correct in USD,
- * as of whenever they last computed it) when shares/price are
- * unusable or disagree with Finnhub's cap in a non-ADR way. Null
+ * to Finnhub's own marketCapitalization when shares/price are
+ * unusable or overstate Finnhub's cap in a non-ADR way (but never
+ * when Finnhub's cap is implausibly large vs shares x price —
+ * that is a local-currency figure, see getAdrRatio). Null
  * when neither is available — never an invented number.
  */
 export function getMarketCap(
