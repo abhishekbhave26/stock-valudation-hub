@@ -634,8 +634,44 @@ export default function StockWatchlist() {
   const { user } = useAuth();
   const [stocks, setStocks] = useState<SavedStock[]>([]);
   const [loading, setLoading] = useState(false);
-  const [sortBy, setSortBy] = useState<'ticker' | 'expectedReturn' | 'dayChange' | 'cagr' | 'growthCagr' | 'valGrowth' | 'status' | 'lastUpdated' | 'valuation' | 'category' | 'region' | 'marketCap'>('cagr');
-  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
+  type SortKey = 'ticker' | 'currentPrice' | 'expectedReturn' | 'dayChange' | 'cagr' | 'growthCagr' | 'valGrowth' | 'status' | 'lastUpdated' | 'valuation' | 'category' | 'region' | 'marketCap';
+  // First click on a column header sorts in this direction: descending
+  // for numeric value columns (largest first), ascending for text
+  // columns (A-Z) and status (Strong Buy first, by rank).
+  const sortDefaultDirection: Record<SortKey, 'asc' | 'desc'> = {
+    ticker: 'asc', currentPrice: 'desc', expectedReturn: 'desc',
+    dayChange: 'desc', cagr: 'desc', growthCagr: 'desc',
+    valGrowth: 'desc', status: 'asc', lastUpdated: 'desc',
+    valuation: 'desc', category: 'asc', region: 'asc', marketCap: 'desc',
+  };
+  const [sortBy, setSortBy] = useState<SortKey>(() => {
+    const saved = typeof window !== 'undefined' ? localStorage.getItem('watchlistSortBy') : null;
+    return saved && saved in sortDefaultDirection ? saved as SortKey : 'cagr';
+  });
+  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>(() => {
+    const saved = typeof window !== 'undefined' ? localStorage.getItem('watchlistSortDirection') : null;
+    return saved === 'asc' ? 'asc' : 'desc';
+  });
+  const applySort = (key: SortKey, direction: 'asc' | 'desc') => {
+    setSortBy(key);
+    setSortDirection(direction);
+    localStorage.setItem('watchlistSortBy', key);
+    localStorage.setItem('watchlistSortDirection', direction);
+  };
+  // Spreadsheet-style header click: first click sorts by that column in
+  // its default direction, second click toggles, third click returns to
+  // the default watchlist order (CAGR descending).
+  const handleHeaderSort = (key: SortKey) => {
+    if (sortBy !== key) {
+      applySort(key, sortDefaultDirection[key]);
+    } else if (sortDirection === sortDefaultDirection[key] && key !== 'cagr') {
+      applySort(key, sortDirection === 'asc' ? 'desc' : 'asc');
+    } else if (key === 'cagr' && sortDirection === 'desc') {
+      applySort('cagr', 'asc');
+    } else {
+      applySort('cagr', 'desc');
+    }
+  };
   // Which DCF case the watchlist displays (base by default). Persisted so
   // the toggle survives reloads; base-case storage is untouched.
   const [displayScenario, setDisplayScenario] = useState<DCFScenarioName>(() => {
@@ -1632,111 +1668,94 @@ export default function StockWatchlist() {
       return true;
     })
     .sort((a, b) => {
-      let comparison = 0;
-      // Sorts on valuation numbers follow the displayed case; an unset
-      // case sorts to the bottom (treated as -Infinity).
+      // `comparison` is ascending order (smallest / A-Z / best status
+      // rank first); the direction flip at the end reverses it for
+      // descending. Missing values return early so they stay at the
+      // bottom in BOTH directions.
       const aDisplay = getDisplayValuation(a, displayScenario);
       const bDisplay = getDisplayValuation(b, displayScenario);
+      const nullsLast = (aVal: number | null, bVal: number | null): number | null => {
+        if (aVal === null && bVal === null) return 0;
+        if (aVal === null) return 1;
+        if (bVal === null) return -1;
+        return null;
+      };
+      let comparison = 0;
       switch (sortBy) {
-        case 'expectedReturn':
-          comparison = (bDisplay.expectedReturn ?? -Infinity) - (aDisplay.expectedReturn ?? -Infinity);
+        case 'currentPrice':
+          comparison = a.currentPrice - b.currentPrice;
           break;
-        case 'dayChange': {
-          // Biggest gainers first in descending mode, biggest losers
-          // first in ascending mode. A stock with no prior-day close
-          // yet (day change is null) always sorts to the bottom, in
-          // both directions: the direction flip at the end of this
-          // comparator would otherwise lift nulls to the top in
-          // ascending mode, so the null ordering is pre-flipped here.
-          const aChange = getDayChange(priceHistory, a);
-          const bChange = getDayChange(priceHistory, b);
-          if (aChange === null && bChange === null) {
-            comparison = 0;
-          } else if (aChange === null) {
-            comparison = sortDirection === 'desc' ? 1 : -1;
-          } else if (bChange === null) {
-            comparison = sortDirection === 'desc' ? -1 : 1;
-          } else {
-            comparison = bChange - aChange;
-          }
+        case 'expectedReturn': {
+          const early = nullsLast(aDisplay.expectedReturn, bDisplay.expectedReturn);
+          if (early !== null) return early;
+          comparison = aDisplay.expectedReturn! - bDisplay.expectedReturn!;
           break;
         }
-        case 'cagr':
-          comparison = (bDisplay.cagr ?? -Infinity) - (aDisplay.cagr ?? -Infinity);
+        case 'dayChange': {
+          const aChange = getDayChange(priceHistory, a);
+          const bChange = getDayChange(priceHistory, b);
+          const early = nullsLast(aChange, bChange);
+          if (early !== null) return early;
+          comparison = aChange! - bChange!;
           break;
+        }
+        case 'cagr': {
+          const early = nullsLast(aDisplay.cagr, bDisplay.cagr);
+          if (early !== null) return early;
+          comparison = aDisplay.cagr! - bDisplay.cagr!;
+          break;
+        }
         case 'growthCagr': {
-          // Highest growth CAGR first in descending mode, lowest first
-          // in ascending mode. A stock with no growth CAGR (unset case)
-          // always sorts to the bottom, in both directions — same
-          // pre-flip trick as dayChange and valGrowth.
           const aGrowthCagr = getGrowthCagr(a, displayScenario);
           const bGrowthCagr = getGrowthCagr(b, displayScenario);
-          if (aGrowthCagr === null && bGrowthCagr === null) {
-            comparison = 0;
-          } else if (aGrowthCagr === null) {
-            comparison = sortDirection === 'desc' ? 1 : -1;
-          } else if (bGrowthCagr === null) {
-            comparison = sortDirection === 'desc' ? -1 : 1;
-          } else {
-            comparison = bGrowthCagr - aGrowthCagr;
-          }
+          const early = nullsLast(aGrowthCagr, bGrowthCagr);
+          if (early !== null) return early;
+          comparison = aGrowthCagr! - bGrowthCagr!;
           break;
         }
         case 'valGrowth': {
-          // Highest ratio first in descending mode, lowest first in
-          // ascending mode. A stock with no ratio (unset case, no current
-          // valuation, or non-positive Y1 growth) always sorts to the
-          // bottom, in both directions — same pre-flip trick as dayChange.
           const aRatio = getValGrowthRatio(a, displayScenario);
           const bRatio = getValGrowthRatio(b, displayScenario);
-          if (aRatio === null && bRatio === null) {
-            comparison = 0;
-          } else if (aRatio === null) {
-            comparison = sortDirection === 'desc' ? 1 : -1;
-          } else if (bRatio === null) {
-            comparison = sortDirection === 'desc' ? -1 : 1;
-          } else {
-            comparison = bRatio - aRatio;
-          }
+          const early = nullsLast(aRatio, bRatio);
+          if (early !== null) return early;
+          comparison = aRatio! - bRatio!;
           break;
         }
-        case 'status':
+        case 'status': {
+          // Rank order, not alphabetical: Strong Buy first ascending.
+          // An unset displayed case has no status and sorts last.
           const statusOrder = { 'strong-buy': 0, 'buy': 1, 'hold': 2, 'overvalued': 3 };
-          const aStatus = aDisplay.isSet && aDisplay.fairValue !== null
-            ? getValuationStatusForFairValue(a.currentPrice, aDisplay.fairValue).status
-            : 'overvalued';
-          const bStatus = bDisplay.isSet && bDisplay.fairValue !== null
-            ? getValuationStatusForFairValue(b.currentPrice, bDisplay.fairValue).status
-            : 'overvalued';
-          comparison = statusOrder[aStatus] - statusOrder[bStatus];
+          const rank = (stock: SavedStock, display: typeof aDisplay) =>
+            display.isSet && display.fairValue !== null
+              ? statusOrder[getValuationStatusForFairValue(stock.currentPrice, display.fairValue).status]
+              : null;
+          const aRank = rank(a, aDisplay);
+          const bRank = rank(b, bDisplay);
+          const early = nullsLast(aRank, bRank);
+          if (early !== null) return early;
+          comparison = aRank! - bRank!;
           break;
+        }
         case 'lastUpdated':
-          comparison = new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+          comparison = new Date(a.updatedAt).getTime() - new Date(b.updatedAt).getTime();
           break;
-        case 'valuation':
-          comparison = (getCurrentValuation(b)?.value ?? 0) - (getCurrentValuation(a)?.value ?? 0);
+        case 'valuation': {
+          const aVal = getCurrentValuation(a)?.value ?? null;
+          const bVal = getCurrentValuation(b)?.value ?? null;
+          const early = nullsLast(aVal, bVal);
+          if (early !== null) return early;
+          comparison = aVal! - bVal!;
           break;
+        }
         case 'marketCap': {
-          // Largest market cap first in descending mode, smallest first
-          // in ascending mode. A stock whose profile has not loaded yet
-          // (market cap null) always sorts to the bottom, in both
-          // directions — same pre-flip trick as dayChange.
           const aCap = getMarketCap(companyProfiles[a.ticker.toUpperCase()], a.currentPrice);
           const bCap = getMarketCap(companyProfiles[b.ticker.toUpperCase()], b.currentPrice);
-          if (aCap === null && bCap === null) {
-            comparison = 0;
-          } else if (aCap === null) {
-            comparison = sortDirection === 'desc' ? 1 : -1;
-          } else if (bCap === null) {
-            comparison = sortDirection === 'desc' ? -1 : 1;
-          } else {
-            comparison = bCap - aCap;
-          }
+          const early = nullsLast(aCap, bCap);
+          if (early !== null) return early;
+          comparison = aCap! - bCap!;
           break;
         }
         case 'category':
-          // Sort key is the alphabetically-first category (see
-          // firstSortedValue) so multi-value stocks sort deterministically.
           comparison = firstSortedValue(a.categories).localeCompare(firstSortedValue(b.categories));
           break;
         case 'region':
@@ -1745,8 +1764,7 @@ export default function StockWatchlist() {
         default:
           comparison = a.ticker.localeCompare(b.ticker);
       }
-      
-      return sortDirection === 'desc' ? comparison : -comparison;
+      return sortDirection === 'asc' ? comparison : -comparison;
     }), [stocks, searchTerm, filterBy, filters, sortBy, sortDirection, displayScenario, priceHistory, companyProfiles]);
 
   // Categories actually present on the watchlist, for the filter dropdown.
@@ -2390,11 +2408,12 @@ export default function StockWatchlist() {
                 <div className="flex rounded-lg border border-gray-300 overflow-hidden focus-within:ring-2 focus-within:ring-blue-500">
                   <select
                     value={sortBy}
-                    onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+                    onChange={(e) => applySort(e.target.value as SortKey, sortDirection)}
                     aria-label="Sort by"
                     className="px-3 h-10 border-0 text-sm focus:outline-none min-w-0 bg-white"
                   >
                     <option value="ticker">Sort: Ticker</option>
+                    <option value="currentPrice">Sort: Current Price</option>
                     <option value="category">Sort: Category</option>
                     <option value="region">Sort: Region</option>
                     <option value="expectedReturn">Sort: Return</option>
@@ -2409,7 +2428,7 @@ export default function StockWatchlist() {
                   </select>
                   <button
                     type="button"
-                    onClick={() => setSortDirection(sortDirection === 'desc' ? 'asc' : 'desc')}
+                    onClick={() => applySort(sortBy, sortDirection === 'desc' ? 'asc' : 'desc')}
                     aria-label={sortDirection === 'desc' ? 'Sort descending — switch to ascending' : 'Sort ascending — switch to descending'}
                     title={sortDirection === 'desc' ? 'Descending — click for ascending' : 'Ascending — click for descending'}
                     className="flex items-center justify-center w-10 h-10 border-l border-gray-300 bg-gray-50 text-gray-600 hover:bg-gray-100 transition-colors shrink-0"
@@ -2907,16 +2926,16 @@ export default function StockWatchlist() {
           <table className="w-full">
             <thead className="sticky top-0 z-10 bg-gray-50 border-b border-gray-200">
               <tr>
-                <th className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider bg-gray-50">Stock</th>
-                <th className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider bg-gray-50">Current Price</th>
-                <th className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider bg-gray-50">Market Cap</th>
-                <th className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider bg-gray-50">Day Change</th>
-                <th className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider bg-gray-50">CAGR</th>
-                <th className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider bg-gray-50">Growth CAGR</th>
-                <th className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider bg-gray-50">Current Valuation</th>
-                <th className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider bg-gray-50">Val/Growth</th>
-                <th className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider bg-gray-50">Status</th>
-                <th className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider bg-gray-50">Last Updated</th>
+                <th aria-sort={sortBy === 'ticker' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : undefined} className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider bg-gray-50"><button type="button" onClick={() => handleHeaderSort('ticker')} title="Sort by Stock" className="inline-flex items-center gap-1 uppercase tracking-wider hover:text-gray-800 cursor-pointer select-none">Stock{sortBy === 'ticker' && (sortDirection === 'asc' ? <span aria-hidden="true">▲</span> : <span aria-hidden="true">▼</span>)}</button></th>
+                <th aria-sort={sortBy === 'currentPrice' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : undefined} className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider bg-gray-50"><button type="button" onClick={() => handleHeaderSort('currentPrice')} title="Sort by Current Price" className="inline-flex items-center gap-1 uppercase tracking-wider hover:text-gray-800 cursor-pointer select-none">Current Price{sortBy === 'currentPrice' && (sortDirection === 'asc' ? <span aria-hidden="true">▲</span> : <span aria-hidden="true">▼</span>)}</button></th>
+                <th aria-sort={sortBy === 'marketCap' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : undefined} className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider bg-gray-50"><button type="button" onClick={() => handleHeaderSort('marketCap')} title="Sort by Market Cap" className="inline-flex items-center gap-1 uppercase tracking-wider hover:text-gray-800 cursor-pointer select-none">Market Cap{sortBy === 'marketCap' && (sortDirection === 'asc' ? <span aria-hidden="true">▲</span> : <span aria-hidden="true">▼</span>)}</button></th>
+                <th aria-sort={sortBy === 'dayChange' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : undefined} className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider bg-gray-50"><button type="button" onClick={() => handleHeaderSort('dayChange')} title="Sort by Day Change" className="inline-flex items-center gap-1 uppercase tracking-wider hover:text-gray-800 cursor-pointer select-none">Day Change{sortBy === 'dayChange' && (sortDirection === 'asc' ? <span aria-hidden="true">▲</span> : <span aria-hidden="true">▼</span>)}</button></th>
+                <th aria-sort={sortBy === 'cagr' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : undefined} className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider bg-gray-50"><button type="button" onClick={() => handleHeaderSort('cagr')} title="Sort by CAGR" className="inline-flex items-center gap-1 uppercase tracking-wider hover:text-gray-800 cursor-pointer select-none">CAGR{sortBy === 'cagr' && (sortDirection === 'asc' ? <span aria-hidden="true">▲</span> : <span aria-hidden="true">▼</span>)}</button></th>
+                <th aria-sort={sortBy === 'growthCagr' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : undefined} className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider bg-gray-50"><button type="button" onClick={() => handleHeaderSort('growthCagr')} title="Sort by Growth CAGR" className="inline-flex items-center gap-1 uppercase tracking-wider hover:text-gray-800 cursor-pointer select-none">Growth CAGR{sortBy === 'growthCagr' && (sortDirection === 'asc' ? <span aria-hidden="true">▲</span> : <span aria-hidden="true">▼</span>)}</button></th>
+                <th aria-sort={sortBy === 'valuation' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : undefined} className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider bg-gray-50"><button type="button" onClick={() => handleHeaderSort('valuation')} title="Sort by Current Valuation" className="inline-flex items-center gap-1 uppercase tracking-wider hover:text-gray-800 cursor-pointer select-none">Current Valuation{sortBy === 'valuation' && (sortDirection === 'asc' ? <span aria-hidden="true">▲</span> : <span aria-hidden="true">▼</span>)}</button></th>
+                <th aria-sort={sortBy === 'valGrowth' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : undefined} className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider bg-gray-50"><button type="button" onClick={() => handleHeaderSort('valGrowth')} title="Sort by Val/Growth" className="inline-flex items-center gap-1 uppercase tracking-wider hover:text-gray-800 cursor-pointer select-none">Val/Growth{sortBy === 'valGrowth' && (sortDirection === 'asc' ? <span aria-hidden="true">▲</span> : <span aria-hidden="true">▼</span>)}</button></th>
+                <th aria-sort={sortBy === 'status' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : undefined} className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider bg-gray-50"><button type="button" onClick={() => handleHeaderSort('status')} title="Sort by Status" className="inline-flex items-center gap-1 uppercase tracking-wider hover:text-gray-800 cursor-pointer select-none">Status{sortBy === 'status' && (sortDirection === 'asc' ? <span aria-hidden="true">▲</span> : <span aria-hidden="true">▼</span>)}</button></th>
+                <th aria-sort={sortBy === 'lastUpdated' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : undefined} className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider bg-gray-50"><button type="button" onClick={() => handleHeaderSort('lastUpdated')} title="Sort by Last Updated" className="inline-flex items-center gap-1 uppercase tracking-wider hover:text-gray-800 cursor-pointer select-none">Last Updated{sortBy === 'lastUpdated' && (sortDirection === 'asc' ? <span aria-hidden="true">▲</span> : <span aria-hidden="true">▼</span>)}</button></th>
                 <th className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider bg-gray-50">Actions</th>
               </tr>
             </thead>
