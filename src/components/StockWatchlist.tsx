@@ -20,6 +20,7 @@ import { useAuth } from '../hooks/useAuth';
 import { useTaxonomy } from '../hooks/useTaxonomy';
 import TaxonomyManager from './TaxonomyManager';
 import TaxonomyMultiSelect from './TaxonomyMultiSelect';
+import NumericInput from './NumericInput';
 import { normalizeStringList, firstSortedValue } from '../utils/taxonomy';
 import { format, differenceInDays } from 'date-fns';
 import { downloadCsv } from '../utils/csv';
@@ -1731,10 +1732,9 @@ export default function StockWatchlist() {
                 <div className="grid grid-cols-2 gap-4">
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-1">Current Price ($)</label>
-                    <input
-                      type="number"
+                    <NumericInput
                       value={editForm.currentPrice}
-                      onChange={(e) => handleEditFormChange('currentPrice', parseFloat(e.target.value) || 0)}
+                      onChange={(value) => handleEditFormChange('currentPrice', Number.isFinite(value) ? value : 0)}
                       className="w-full px-3 py-2 border border-gray-300 rounded focus:ring-2 focus:ring-blue-500"
                       step="0.01"
                     />
@@ -1742,10 +1742,9 @@ export default function StockWatchlist() {
                   </div>
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-1">Desired Return (%)</label>
-                    <input
-                      type="number"
+                    <NumericInput
                       value={editForm.desiredReturn}
-                      onChange={(e) => handleEditFormChange('desiredReturn', parseFloat(e.target.value))}
+                      onChange={(value) => handleEditFormChange('desiredReturn', value)}
                       className="w-full px-3 py-2 border border-gray-300 rounded focus:ring-2 focus:ring-blue-500"
                       step="0.1"
                     />
@@ -1799,20 +1798,18 @@ export default function StockWatchlist() {
                     </div>
                     <div>
                       <label className="block text-sm font-medium text-gray-700 mb-1">Base Metric Per Share</label>
-                      <input
-                        type="number"
+                      <NumericInput
                         value={editForm.baseMetricPerShare}
-                        onChange={(e) => handleEditFormChange('baseMetricPerShare', parseFloat(e.target.value))}
+                        onChange={(value) => handleEditFormChange('baseMetricPerShare', value)}
                         className="w-full px-3 py-2 border border-gray-300 rounded focus:ring-2 focus:ring-blue-500"
                         step="0.01"
                       />
                     </div>
                     <div>
                       <label className="block text-sm font-medium text-gray-700 mb-1">Share Count Change (%/yr)</label>
-                      <input
-                        type="number"
+                      <NumericInput
                         value={editForm.shareCountChangeRate ?? 0}
-                        onChange={(e) => handleEditFormChange('shareCountChangeRate', parseFloat(e.target.value))}
+                        onChange={(value) => handleEditFormChange('shareCountChangeRate', value)}
                         className="w-full px-3 py-2 border border-gray-300 rounded focus:ring-2 focus:ring-blue-500"
                         step="0.1"
                       />
@@ -1833,10 +1830,9 @@ export default function StockWatchlist() {
                   <div className="grid grid-cols-2 gap-4 mb-3">
                     <div>
                       <label className="block text-sm font-medium text-gray-700 mb-1">Valuation Multiple</label>
-                      <input
-                        type="number"
+                      <NumericInput
                         value={editForm.valuationMultiple}
-                        onChange={(e) => handleEditFormChange('valuationMultiple', parseFloat(e.target.value))}
+                        onChange={(value) => handleEditFormChange('valuationMultiple', value)}
                         className="w-full px-3 py-2 border border-gray-300 rounded focus:ring-2 focus:ring-blue-500"
                         step="0.1"
                       />
@@ -1849,10 +1845,9 @@ export default function StockWatchlist() {
                       {editForm.growthRates.map((rate, index) => (
                         <div key={index}>
                           <label className="block text-xs text-gray-500 mb-1 text-center">Y{index + 1}</label>
-                          <input
-                            type="number"
+                          <NumericInput
                             value={rate}
-                            onChange={(e) => handleGrowthRateChange(index, parseFloat(e.target.value))}
+                            onChange={(value) => handleGrowthRateChange(index, value)}
                             className="w-full px-2 py-1 border border-gray-300 rounded text-center text-sm focus:ring-2 focus:ring-blue-500"
                             step="0.1"
                           />
@@ -1883,10 +1878,9 @@ export default function StockWatchlist() {
                   <div className="grid grid-cols-2 gap-4 mb-3">
                     <div>
                       <label className="block text-sm font-medium text-gray-700 mb-1">Valuation Multiple</label>
-                      <input
-                        type="number"
+                      <NumericInput
                         value={scenarioInputValue(editForm.bearCase?.valuationMultiple)}
-                        onChange={(e) => handleScenarioMultipleChange('bearCase', parseFloat(e.target.value))}
+                        onChange={(value) => handleScenarioMultipleChange('bearCase', value)}
                         className="w-full px-3 py-2 border border-gray-300 rounded focus:ring-2 focus:ring-blue-500"
                         step="0.1"
                         placeholder="e.g., 18"
@@ -1897,10 +1891,9 @@ export default function StockWatchlist() {
                     {(editForm.bearCase?.growthRates ?? [NaN, NaN, NaN, NaN, NaN]).map((rate, index) => (
                       <div key={index}>
                         <label className="block text-xs text-gray-500 mb-1 text-center">Y{index + 1}</label>
-                        <input
-                          type="number"
+                        <NumericInput
                           value={scenarioInputValue(rate)}
-                          onChange={(e) => handleScenarioGrowthRateChange('bearCase', index, parseFloat(e.target.value))}
+                          onChange={(value) => handleScenarioGrowthRateChange('bearCase', index, value)}
                           className="w-full px-2 py-1 border border-gray-300 rounded text-center text-sm focus:ring-2 focus:ring-blue-500"
                           step="0.1"
                         />
@@ -1930,10 +1923,9 @@ export default function StockWatchlist() {
                   <div className="grid grid-cols-2 gap-4 mb-3">
                     <div>
                       <label className="block text-sm font-medium text-gray-700 mb-1">Valuation Multiple</label>
-                      <input
-                        type="number"
+                      <NumericInput
                         value={scenarioInputValue(editForm.bullCase?.valuationMultiple)}
-                        onChange={(e) => handleScenarioMultipleChange('bullCase', parseFloat(e.target.value))}
+                        onChange={(value) => handleScenarioMultipleChange('bullCase', value)}
                         className="w-full px-3 py-2 border border-gray-300 rounded focus:ring-2 focus:ring-blue-500"
                         step="0.1"
                         placeholder="e.g., 32"
@@ -1944,10 +1936,9 @@ export default function StockWatchlist() {
                     {(editForm.bullCase?.growthRates ?? [NaN, NaN, NaN, NaN, NaN]).map((rate, index) => (
                       <div key={index}>
                         <label className="block text-xs text-gray-500 mb-1 text-center">Y{index + 1}</label>
-                        <input
-                          type="number"
+                        <NumericInput
                           value={scenarioInputValue(rate)}
-                          onChange={(e) => handleScenarioGrowthRateChange('bullCase', index, parseFloat(e.target.value))}
+                          onChange={(value) => handleScenarioGrowthRateChange('bullCase', index, value)}
                           className="w-full px-2 py-1 border border-gray-300 rounded text-center text-sm focus:ring-2 focus:ring-blue-500"
                           step="0.1"
                         />
