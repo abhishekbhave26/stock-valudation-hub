@@ -96,6 +96,10 @@ function App() {
   ];
 
   const handleSaveStock = async (stockData: any) => {
+    if (!user?.email) {
+      alert('Your session has expired. Please sign in again, then re-save the stock.');
+      return;
+    }
     try {
       // Check if stock already exists in watchlist
       const { data: existingStock, error: checkError } = await supabase
@@ -150,7 +154,13 @@ function App() {
       // Switch to watchlist tab to show the saved stock
       setActiveTab('watchlist');
     } catch (error) {
+      // Surface the failure — a silent console-only error made Save
+      // look like a no-op (Dec 17, 2026 AAPL add). Include the
+      // Supabase message so the cause (RLS/session/constraint) is
+      // visible without opening devtools.
       console.error('Error saving stock:', error);
+      const message = error instanceof Error ? error.message : JSON.stringify(error);
+      alert(`Could not save ${stockData.ticker} to your watchlist: ${message}`);
     }
   };
 
