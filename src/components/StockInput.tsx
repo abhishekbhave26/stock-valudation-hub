@@ -4,6 +4,7 @@ import { DCFInputs, DCFScenarioInputs } from '../types';
 import { useTaxonomy } from '../hooks/useTaxonomy';
 import TaxonomyMultiSelect from './TaxonomyMultiSelect';
 import NumericInput from './NumericInput';
+import DCFChart from './DCFChart';
 import { stockPriceService } from '../services/stockPriceService';
 
 interface StockInputProps {
@@ -380,6 +381,11 @@ export default function StockInput({ onCalculate, loading }: StockInputProps) {
         {/* Bear / Bull Case Projections */}
         {renderScenarioSection('bearCase', 'Bear Case', 'border-red-200 bg-red-50')}
         {renderScenarioSection('bullCase', 'Bull Case', 'border-green-200 bg-green-50')}
+
+        {/* Live visualization of the same form state — editing any
+            multiple/growth/base metric/share-count/desired return above
+            moves the paths and fair value immediately. */}
+        <DCFChart inputs={formData} />
 
         <button
           type="submit"

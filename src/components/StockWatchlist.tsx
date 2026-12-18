@@ -21,6 +21,7 @@ import { useTaxonomy } from '../hooks/useTaxonomy';
 import TaxonomyManager from './TaxonomyManager';
 import TaxonomyMultiSelect from './TaxonomyMultiSelect';
 import NumericInput from './NumericInput';
+import DCFChart from './DCFChart';
 import { normalizeStringList, firstSortedValue } from '../utils/taxonomy';
 import { format, differenceInDays } from 'date-fns';
 import { downloadCsv } from '../utils/csv';
@@ -388,7 +389,20 @@ const StockWatchlistRow = memo(function StockWatchlistRow({
 
   return (
     <React.Fragment>
-    <tr className="hover:bg-gray-50">
+    {/* Clicking anywhere on the row opens the same Edit dialog as the
+        pencil button. Clicks on interactive elements inside the row
+        (favorite star, history chevron, edit/delete buttons, links,
+        form controls) keep their own behavior and never open edit;
+        a click that ends a text selection is also ignored. */}
+    <tr
+      className="hover:bg-blue-50 cursor-pointer"
+      title={`Click to edit ${stock.ticker}`}
+      onClick={(event) => {
+        if ((event.target as HTMLElement).closest('button, a, input, select, textarea, [role="button"]')) return;
+        if (window.getSelection()?.toString()) return;
+        onEdit(stock);
+      }}
+    >
       <td className="px-3 sm:px-6 py-4 whitespace-nowrap">
         <div className="flex items-center gap-2">
           <button
@@ -1721,10 +1735,10 @@ export default function StockWatchlist() {
       {/* Edit Modal */}
       {editingStock && editForm && editResults && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-xl p-6 max-w-6xl w-full max-h-[95vh] overflow-y-auto">
+          <div className="bg-white rounded-xl p-4 sm:p-6 max-w-6xl w-full max-h-[95vh] overflow-y-auto overflow-x-hidden">
             <h3 className="text-xl font-semibold mb-4">Edit {editingStock.ticker}</h3>
             
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 [&>*]:min-w-0">
               {/* Left Column - Edit Form */}
               <div className="space-y-4">
                 <h4 className="text-lg font-medium text-gray-800 border-b pb-2">DCF Parameters</h4>
@@ -2037,6 +2051,14 @@ export default function StockWatchlist() {
                   </div>
                 </div>
                 
+                {/* Live DCF visualization of the edit form state —
+                    editing any input on the left moves the bear/base/
+                    bull price and metric paths immediately. */}
+                <DCFChart
+                  inputs={editForm}
+                  baseYear={new Date(editingStock.updatedAt).getFullYear()}
+                />
+
                 {/* 5-Year Projections Table — projected metric value for
                     all three cases, each in its scenario color. A case
                     shows "—" until its growth rates and multiple are
@@ -2050,8 +2072,8 @@ export default function StockWatchlist() {
                   <p className="text-xs text-gray-500 mb-2">
                     Projected metric value by scenario — a case shows “—” until its growth rates and multiple are fully entered.
                   </p>
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-sm border border-gray-200 rounded">
+                  <div className="overflow-x-auto min-w-0">
+                    <table className="w-full text-xs sm:text-sm border border-gray-200 rounded">
                       <thead className="bg-gray-50">
                         <tr>
                           <th className="px-2 py-1 text-left">Year</th>
@@ -2097,8 +2119,8 @@ export default function StockWatchlist() {
                   <p className="text-xs text-gray-500 mb-2">
                     A case shows “—” until its growth rates and multiple are fully entered.
                   </p>
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-sm border border-gray-200 rounded">
+                  <div className="overflow-x-auto min-w-0">
+                    <table className="w-full text-xs sm:text-sm border border-gray-200 rounded">
                       <thead className="bg-gray-50">
                         <tr>
                           <th className="px-2 py-1 text-left">Year</th>
