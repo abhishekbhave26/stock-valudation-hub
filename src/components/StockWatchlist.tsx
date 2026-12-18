@@ -23,6 +23,7 @@ import TaxonomyManager from './TaxonomyManager';
 import TaxonomyMultiSelect from './TaxonomyMultiSelect';
 import NumericInput from './NumericInput';
 import DCFChart from './DCFChart';
+import { ConfirmDialog, InlineNotice } from './ConfirmDialog';
 import { normalizeStringList, firstSortedValue } from '../utils/taxonomy';
 import { format, differenceInDays } from 'date-fns';
 import { downloadCsv } from '../utils/csv';
@@ -720,6 +721,11 @@ export default function StockWatchlist() {
     setFilterBy('all');
   };
   const [editingStock, setEditingStock] = useState<SavedStock | null>(null);
+  // In-page delete confirmation + notice banner (native confirm/alert
+  // are auto-dismissed by browser automation; see ConfirmDialog.tsx).
+  const [pendingDeleteStock, setPendingDeleteStock] = useState<SavedStock | null>(null);
+  const [deletingStock, setDeletingStock] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<DCFInputs | null>(null);
   const [editResults, setEditResults] = useState<any>(null);
   const [editWarnings, setEditWarnings] = useState<any[]>([]);
@@ -945,7 +951,7 @@ export default function StockWatchlist() {
           supabaseUrl.includes('placeholder') || supabaseKey.includes('placeholder') ||
           supabaseUrl === 'your_supabase_url_here' || supabaseKey === 'your_supabase_anon_key_here') {
         console.warn('Supabase not configured properly. Please update your .env file with valid Supabase credentials.');
-        alert('Supabase is not configured. Please check the console for setup instructions and update your .env file.');
+        setNotice('Supabase is not configured. Please check the console for setup instructions and update your .env file.');
       }
       
       setStocks([]);
@@ -997,22 +1003,30 @@ export default function StockWatchlist() {
     };
   }, []);
 
-  const deleteStock = useCallback(async (stock: SavedStock) => {
-    const confirmed = window.confirm(`Are you sure you want to delete ${stock.ticker} from your watchlist?`);
-    if (!confirmed) return;
+  // Trash icon: open the in-page confirmation (no native confirm).
+  const deleteStock = useCallback((stock: SavedStock) => {
+    setPendingDeleteStock(stock);
+  }, []);
 
+  const confirmDeleteStock = useCallback(async () => {
+    if (!pendingDeleteStock) return;
+    setDeletingStock(true);
     try {
       const { error } = await supabase
         .from('saved_stocks')
         .delete()
-        .eq('id', stock.id);
+        .eq('id', pendingDeleteStock.id);
 
       if (error) throw error;
+      setPendingDeleteStock(null);
       loadStocks();
     } catch (error) {
       console.error('Error deleting stock:', error);
+      setNotice(`Could not delete ${pendingDeleteStock.ticker}. Please try again.`);
+    } finally {
+      setDeletingStock(false);
     }
-  }, [loadStocks]);
+  }, [pendingDeleteStock, loadStocks]);
 
   const toggleFavorite = useCallback(async (stock: SavedStock) => {
     try {
@@ -1822,6 +1836,9 @@ export default function StockWatchlist() {
   if (stocks.length === 0) {
     return (
       <div className="text-center py-12 bg-white rounded-xl shadow-lg">
+        <div className="max-w-xl mx-auto mb-4 text-left">
+          <InlineNotice message={notice} onDismiss={() => setNotice(null)} />
+        </div>
         <BarChart3 className="w-16 h-16 text-gray-400 mx-auto mb-4" />
         <h3 className="text-xl font-semibold text-gray-800 mb-2">No Stocks in Watchlist</h3>
         <p className="text-gray-500 mb-4">Start by analyzing stocks with the DCF calculator and save them to your watchlist.</p>
@@ -1831,6 +1848,13 @@ export default function StockWatchlist() {
 
   return (
     <div className="space-y-6">
+      <InlineNotice message={notice} onDismiss={() => setNotice(null)} />
+      <ConfirmDialog
+        message={pendingDeleteStock ? `Are you sure you want to delete ${pendingDeleteStock.ticker} from your watchlist?` : null}
+        busy={deletingStock}
+        onConfirm={confirmDeleteStock}
+        onCancel={() => setPendingDeleteStock(null)}
+      />
       {/* Edit Modal */}
       {editingStock && editForm && editResults && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">

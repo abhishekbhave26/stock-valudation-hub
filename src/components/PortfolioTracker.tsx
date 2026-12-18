@@ -14,6 +14,7 @@ import {
 import type { ResolvedHoldingPrice } from '../services/priceRefreshService';
 import { useAuth } from '../hooks/useAuth';
 import { downloadCsv } from '../utils/csv';
+import { ConfirmDialog, InlineNotice } from './ConfirmDialog';
 
 type PortfolioTrackerProps = {
   isDarkMode?: boolean;
@@ -37,6 +38,11 @@ export default function PortfolioTracker({ isDarkMode = false }: PortfolioTracke
   // holding (failed outright, or rate-limited and queued for the watchlist
   // drain). Cleared on the next refresh.
   const [priceRefreshNote, setPriceRefreshNote] = useState<string | null>(null);
+  // In-page delete confirmation + notice banner (native confirm/alert
+  // are auto-dismissed by browser automation; see ConfirmDialog.tsx).
+  const [pendingDeleteStock, setPendingDeleteStock] = useState<PortfolioStock | null>(null);
+  const [deletingStock, setDeletingStock] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const PORTFOLIO_LIMIT = 150;
 
@@ -169,7 +175,7 @@ export default function PortfolioTracker({ isDarkMode = false }: PortfolioTracke
 
   const addStock = async () => {
     if (!user?.email) {
-      alert('Please sign in to add stocks to your portfolio.');
+      setNotice('Please sign in to add stocks to your portfolio.');
       return;
     }
 
@@ -178,7 +184,7 @@ export default function PortfolioTracker({ isDarkMode = false }: PortfolioTracke
 
     // Check portfolio limit before adding
     if (portfolioStocks.length >= PORTFOLIO_LIMIT) {
-      alert(`You've reached the maximum limit of ${PORTFOLIO_LIMIT} stocks in your portfolio. Please remove some stocks before adding new ones.`);
+      setNotice(`You've reached the maximum limit of ${PORTFOLIO_LIMIT} stocks in your portfolio. Please remove some stocks before adding new ones.`);
       return;
     }
 
@@ -204,23 +210,30 @@ export default function PortfolioTracker({ isDarkMode = false }: PortfolioTracke
     }
   };
 
-  const removeStock = async (id: string) => {
+  // Delete button: open the in-page confirmation (no native confirm).
+  const removeStock = (id: string) => {
     const stock = portfolioStocks.find(s => s.id === id);
     if (!stock) return;
-    
-    const confirmed = window.confirm(`Are you sure you want to delete ${stock.ticker} stock from portfolio?`);
-    if (!confirmed) return;
-    
+    setPendingDeleteStock(stock);
+  };
+
+  const confirmRemoveStock = async () => {
+    if (!pendingDeleteStock?.id) return;
+    setDeletingStock(true);
     try {
       const { error } = await supabase
         .from('portfolio_stocks')
         .delete()
-        .eq('id', id);
+        .eq('id', pendingDeleteStock.id);
 
       if (error) throw error;
+      setPendingDeleteStock(null);
       loadPortfolio();
     } catch (error) {
       console.error('Error removing stock:', error);
+      setNotice(`Could not delete ${pendingDeleteStock.ticker}. Please try again.`);
+    } finally {
+      setDeletingStock(false);
     }
   };
 
@@ -475,6 +488,13 @@ export default function PortfolioTracker({ isDarkMode = false }: PortfolioTracke
 
   return (
     <div className="space-y-6">
+      <InlineNotice message={notice} onDismiss={() => setNotice(null)} />
+      <ConfirmDialog
+        message={pendingDeleteStock ? `Are you sure you want to delete ${pendingDeleteStock.ticker} stock from portfolio?` : null}
+        busy={deletingStock}
+        onConfirm={confirmRemoveStock}
+        onCancel={() => setPendingDeleteStock(null)}
+      />
       <div className="bg-white rounded-xl shadow-lg p-4 sm:p-6">
         <div>
           <h2 className="text-xl font-semibold text-gray-800">Portfolio Tracker</h2>
