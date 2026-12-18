@@ -3,6 +3,7 @@ import { Search, TrendingUp, RefreshCw } from 'lucide-react';
 import { DCFInputs, DCFScenarioInputs } from '../types';
 import { useTaxonomy } from '../hooks/useTaxonomy';
 import TaxonomyMultiSelect from './TaxonomyMultiSelect';
+import NumericInput from './NumericInput';
 import { stockPriceService } from '../services/stockPriceService';
 
 interface StockInputProps {
@@ -125,10 +126,9 @@ export default function StockInput({ onCalculate, loading }: StockInputProps) {
             <label className="block text-sm font-medium text-gray-700 mb-2">
               Valuation Multiple
             </label>
-            <input
-              type="number"
+            <NumericInput
               value={scenarioNumber(data?.valuationMultiple)}
-              onChange={(e) => handleScenarioMultipleChange(scenario, parseFloat(e.target.value))}
+              onChange={(value) => handleScenarioMultipleChange(scenario, value)}
               className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
               placeholder="e.g., 18"
               step="0.1"
@@ -141,10 +141,9 @@ export default function StockInput({ onCalculate, loading }: StockInputProps) {
               <label className="block text-sm text-gray-600 mb-1 text-center">
                 Year {index + 1}
               </label>
-              <input
-                type="number"
+              <NumericInput
                 value={scenarioNumber(rate)}
-                onChange={(e) => handleScenarioGrowthRateChange(scenario, index, parseFloat(e.target.value))}
+                onChange={(value) => handleScenarioGrowthRateChange(scenario, index, value)}
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-center"
                 step="0.1"
               />
@@ -229,10 +228,9 @@ export default function StockInput({ onCalculate, loading }: StockInputProps) {
               Current Price ($)
             </label>
             <div className="relative">
-              <input
-                type="number"
+              <NumericInput
                 value={formData.currentPrice || ''}
-                onChange={(e) => handleInputChange('currentPrice', parseFloat(e.target.value))}
+                onChange={(value) => handleInputChange('currentPrice', value)}
                 className="w-full px-4 py-3 pr-12 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                 placeholder="e.g., 150.00"
                 step="0.01"
@@ -254,10 +252,9 @@ export default function StockInput({ onCalculate, loading }: StockInputProps) {
             <label className="block text-sm font-medium text-gray-700 mb-2">
               Desired Annual Return (%)
             </label>
-            <input
-              type="number"
+            <NumericInput
               value={formData.desiredReturn}
-              onChange={(e) => handleInputChange('desiredReturn', parseFloat(e.target.value))}
+              onChange={(value) => handleInputChange('desiredReturn', value)}
               className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
               placeholder="e.g., 15"
               step="0.1"
@@ -315,10 +312,9 @@ export default function StockInput({ onCalculate, loading }: StockInputProps) {
               <label className="block text-sm font-medium text-gray-700 mb-2">
                 Base Metric Per Share ({new Date().getFullYear()})
               </label>
-              <input
-                type="number"
+              <NumericInput
                 value={formData.baseMetricPerShare || ''}
-                onChange={(e) => handleInputChange('baseMetricPerShare', parseFloat(e.target.value))}
+                onChange={(value) => handleInputChange('baseMetricPerShare', value)}
                 className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                 placeholder="e.g., 24.50"
                 step="0.01"
@@ -330,10 +326,9 @@ export default function StockInput({ onCalculate, loading }: StockInputProps) {
               <label className="block text-sm font-medium text-gray-700 mb-2">
                 Share Count Change (%/yr)
               </label>
-              <input
-                type="number"
+              <NumericInput
                 value={formData.shareCountChangeRate ?? 0}
-                onChange={(e) => handleInputChange('shareCountChangeRate', parseFloat(e.target.value))}
+                onChange={(value) => handleInputChange('shareCountChangeRate', value)}
                 className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                 placeholder="e.g., -2 for buybacks, 3 for dilution"
                 step="0.1"
@@ -355,10 +350,9 @@ export default function StockInput({ onCalculate, loading }: StockInputProps) {
               <label className="block text-sm font-medium text-gray-700 mb-2">
                 Valuation Multiple
               </label>
-              <input
-                type="number"
+              <NumericInput
                 value={formData.valuationMultiple}
-                onChange={(e) => handleInputChange('valuationMultiple', parseFloat(e.target.value))}
+                onChange={(value) => handleInputChange('valuationMultiple', value)}
                 className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                 placeholder="e.g., 25"
                 step="0.1"
@@ -372,10 +366,9 @@ export default function StockInput({ onCalculate, loading }: StockInputProps) {
                 <label className="block text-sm text-gray-600 mb-1 text-center">
                   Year {index + 1}
                 </label>
-                <input
-                  type="number"
+                <NumericInput
                   value={rate}
-                  onChange={(e) => handleGrowthRateChange(index, parseFloat(e.target.value))}
+                  onChange={(value) => handleGrowthRateChange(index, value)}
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-center"
                   step="0.1"
                 />
