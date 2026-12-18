@@ -68,9 +68,12 @@ class StockPriceService {
   // 4-hour price cache. This keeps profile fetches from competing
   // with the daily price refresh for Finnhub's 60-calls/minute quota:
   // after the first load, a full watchlist needs zero profile calls
-  // for a week. Cached in localStorage like prices; no Supabase
-  // schema change, and a missing/stale profile only blanks the
-  // market-cap column — it can never break a valuation row.
+  // for a week. Source of truth is Supabase: each saved row caches
+  // its profile in dcf_inputs.companyProfile (JSONB, no schema
+  // change), so market caps paint instantly on any device/browser.
+  // localStorage here is only a secondary cache. A missing/stale
+  // profile only blanks the market-cap column — it can never break
+  // a valuation row.
   private readonly PROFILE_CACHE_DURATION = 7 * 24 * 60 * 60 * 1000;
   private readonly CACHE_DURATION = 4 * 60 * 60 * 1000; // 4 hours in milliseconds
   private readonly API_KEY = import.meta.env.VITE_FINNHUB_API_KEY;
@@ -123,6 +126,33 @@ class StockPriceService {
   /** Cached profiles for the given symbols (fresh or stale), keyed by
    *  uppercase symbol. Lets the UI paint market caps immediately on
    *  load while any refresh happens in the background. */
+  /** True when a profile is inside the 7-day freshness window. */
+  isCompanyProfileFresh(profile: CompanyProfile | undefined | null): boolean {
+    return !!profile && Date.now() - profile.timestamp < this.PROFILE_CACHE_DURATION;
+  }
+
+  /**
+   * Seed the in-memory/localStorage cache with profiles loaded from
+   * Supabase (dcf_inputs.companyProfile). Only strictly newer copies
+   * replace what is already cached, so seeding can never roll a
+   * profile back. After seeding, fetchCompanyProfiles makes zero
+   * Finnhub calls for every fresh seeded ticker — that is what makes
+   * a cold load (new browser/device, cleared localStorage) instant.
+   */
+  seedCompanyProfiles(profiles: CompanyProfile[]): void {
+    let changed = false;
+    for (const profile of profiles) {
+      if (!profile?.symbol || !Number.isFinite(profile.timestamp)) continue;
+      const key = profile.symbol.toUpperCase();
+      const existing = this.profileCache.get(key);
+      if (!existing || profile.timestamp > existing.timestamp) {
+        this.profileCache.set(key, { ...profile, symbol: key });
+        changed = true;
+      }
+    }
+    if (changed) this.saveProfileCacheToStorage();
+  }
+
   getCachedCompanyProfiles(symbols: string[]): Record<string, CompanyProfile> {
     const result: Record<string, CompanyProfile> = {};
     symbols.forEach(symbol => {

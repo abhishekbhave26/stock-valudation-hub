@@ -8,7 +8,8 @@ import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, Responsive
 import { useAuth } from '../hooks/useAuth';
 import { stockPriceService } from '../services/stockPriceService';
 import type { CompanyProfile } from '../services/stockPriceService';
-import { buildAllocationSlices } from '../utils/companyProfile';
+import { buildAllocationSlices, mergeCompanyProfiles } from '../utils/companyProfile';
+import { loadStoredCompanyProfiles, persistCompanyProfiles } from '../services/companyProfileStore';
 
 type PortfolioAnalyticsProps = {
   isDarkMode?: boolean;
@@ -168,8 +169,11 @@ export default function PortfolioAnalytics({ isDarkMode = false }: PortfolioAnal
   const { user } = useAuth();
   const [portfolioStocks, setPortfolioStocks] = useState<PortfolioStock[]>([]);
   // Finnhub company profiles by uppercase ticker, for the country /
-  // industry allocation pies. Cached 7 days in localStorage (shared
-  // with the watchlist); holdings without a profile group as Unknown.
+  // industry allocation pies. Seeded from Supabase
+  // (saved_stocks.dcf_inputs.companyProfile, shared with the
+  // watchlist) so the pies are correct on first paint; only
+  // missing/stale (>7d) profiles hit Finnhub, in the background.
+  // Holdings without a profile group as Unknown.
   const [companyProfiles, setCompanyProfiles] = useState<Record<string, CompanyProfile>>({});
   const [loadingPortfolio, setLoadingPortfolio] = useState(false);
   const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
@@ -193,19 +197,39 @@ export default function PortfolioAnalytics({ isDarkMode = false }: PortfolioAnal
     loadSnapshots();
   }, [user]);
 
-  // Profiles for the country/industry pies: paint from cache, fill
-  // missing ones in the background (rate-limit aware service).
+  // Profiles for the country/industry pies: seed from Supabase +
+  // localStorage first (instant, correct pies), then refresh only
+  // missing/stale profiles in the background and write fresh copies
+  // back to their saved_stocks rows.
   const profileTickerKey = portfolioStocks.map(stock => stock.ticker.toUpperCase()).sort().join(',');
   useEffect(() => {
-    if (!profileTickerKey) return;
+    if (!profileTickerKey || !user?.email) return;
     const tickers = profileTickerKey.split(',');
-    setCompanyProfiles(prev => ({ ...stockPriceService.getCachedCompanyProfiles(tickers), ...prev }));
+    setCompanyProfiles(prev => mergeCompanyProfiles(stockPriceService.getCachedCompanyProfiles(tickers), prev));
     let cancelled = false;
-    stockPriceService.fetchCompanyProfiles(tickers, profiles => {
-      if (!cancelled) setCompanyProfiles(prev => ({ ...prev, ...profiles }));
-    });
+    (async () => {
+      const rows = await loadStoredCompanyProfiles(user.email, tickers);
+      if (cancelled) return;
+      const stored: Record<string, CompanyProfile> = {};
+      rows.forEach(row => { if (row.profile) stored[row.ticker.toUpperCase()] = row.profile; });
+      stockPriceService.seedCompanyProfiles(Object.values(stored));
+      setCompanyProfiles(prev => mergeCompanyProfiles(stored, prev));
+      const profiles = await stockPriceService.fetchCompanyProfiles(tickers, updated => {
+        if (!cancelled) setCompanyProfiles(prev => mergeCompanyProfiles(prev, updated));
+      });
+      if (cancelled) return;
+      const entries = rows
+        .map(row => {
+          const profile = profiles[row.ticker.toUpperCase()];
+          return profile && profile.timestamp > (row.profile?.timestamp ?? 0)
+            ? { row, profile }
+            : null;
+        })
+        .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+      void persistCompanyProfiles(entries);
+    })();
     return () => { cancelled = true; };
-  }, [profileTickerKey]);
+  }, [profileTickerKey, user]);
 
   useEffect(() => {
     if (snapshots.length === 0) {
