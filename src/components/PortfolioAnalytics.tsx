@@ -10,6 +10,7 @@ import { stockPriceService } from '../services/stockPriceService';
 import type { CompanyProfile } from '../services/stockPriceService';
 import { buildAllocationSlices, mergeCompanyProfiles } from '../utils/companyProfile';
 import { loadStoredCompanyProfiles, persistCompanyProfiles } from '../services/companyProfileStore';
+import { ConfirmDialog } from './ConfirmDialog';
 
 type PortfolioAnalyticsProps = {
   isDarkMode?: boolean;
@@ -179,6 +180,9 @@ export default function PortfolioAnalytics({ isDarkMode = false }: PortfolioAnal
   const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
   const [loadingSnapshots, setLoadingSnapshots] = useState(false);
   const [deletingSnapshotId, setDeletingSnapshotId] = useState<string | null>(null);
+  // Snapshot awaiting in-page delete confirmation (native confirm is
+  // auto-dismissed by browser automation; see ConfirmDialog.tsx).
+  const [pendingDeleteSnapshotId, setPendingDeleteSnapshotId] = useState<string | null>(null);
   const [snapshotHoldings, setSnapshotHoldings] = useState<SnapshotHolding[]>([]);
   const [loadingHoldings, setLoadingHoldings] = useState(false);
   const [selectedSnapshotId, setSelectedSnapshotId] = useState<string>('');
@@ -359,13 +363,14 @@ export default function PortfolioAnalytics({ isDarkMode = false }: PortfolioAnal
     }
   };
 
-  const deleteSnapshot = async (snapshotId: string) => {
-    const confirmed = window.confirm(
-      'Do you intend to delete this snapshot and all holdings captured for it?'
-    );
-    if (!confirmed) {
-      return;
-    }
+  // Delete button: open the in-page confirmation (no native confirm).
+  const deleteSnapshot = (snapshotId: string) => {
+    setPendingDeleteSnapshotId(snapshotId);
+  };
+
+  const confirmDeleteSnapshot = async () => {
+    if (!pendingDeleteSnapshotId) return;
+    const snapshotId = pendingDeleteSnapshotId;
 
     setDeletingSnapshotId(snapshotId);
     try {
@@ -395,6 +400,7 @@ export default function PortfolioAnalytics({ isDarkMode = false }: PortfolioAnal
       console.error('Error deleting snapshot:', error);
     } finally {
       setDeletingSnapshotId(null);
+      setPendingDeleteSnapshotId(null);
     }
   };
 
@@ -802,6 +808,12 @@ export default function PortfolioAnalytics({ isDarkMode = false }: PortfolioAnal
 
   return (
     <div className="space-y-6">
+      <ConfirmDialog
+        message={pendingDeleteSnapshotId ? 'Do you intend to delete this snapshot and all holdings captured for it?' : null}
+        busy={deletingSnapshotId != null}
+        onConfirm={confirmDeleteSnapshot}
+        onCancel={() => setPendingDeleteSnapshotId(null)}
+      />
       <div className="bg-white rounded-xl shadow-lg p-4 sm:p-6">
         <div className="flex items-center gap-3">
           <BarChart3 className="w-6 h-6 text-blue-600" />
