@@ -6,7 +6,7 @@ import { formatCurrency, formatPercentage, getPerformanceColor, calculateDCF, ge
 import { DCFInputs, DCFScenarioName } from '../types';
 import { stockPriceService } from '../services/stockPriceService';
 import type { CompanyProfile } from '../services/stockPriceService';
-import { getMarketCap, formatCompactUsd, formatSharesOutstanding } from '../utils/companyProfile';
+import { getMarketCap, formatCompactUsd, getSharesOutstandingLabel } from '../utils/companyProfile';
 import {
   enqueueRateLimitedSymbols,
   loadPersistedPriceQueue,
@@ -459,7 +459,12 @@ const StockWatchlistRow = memo(function StockWatchlistRow({
           return marketCap !== null ? (
             <>
               <div className="text-sm font-medium text-gray-900">{formatCompactUsd(marketCap)}</div>
-              <div className="text-xs text-gray-500">{formatSharesOutstanding(profile?.sharesOutstandingMillions)}</div>
+              {(() => {
+                const sharesLabel = getSharesOutstandingLabel(profile, stock.currentPrice);
+                return (
+                  <div className="text-xs text-gray-500" title={sharesLabel.title}>{sharesLabel.text}</div>
+                );
+              })()}
             </>
           ) : (
             <span className="text-sm text-gray-400" title="Company profile not loaded yet — fills in automatically from Finnhub">—</span>
