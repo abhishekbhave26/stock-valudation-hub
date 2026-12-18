@@ -56,6 +56,17 @@ const compactUsd = (value: number): string =>
     ? `$${(value / 1000).toFixed(1)}k`
     : `$${value.toFixed(0)}`;
 
+// Right-axis (per-share metric) ticks: precision scales with magnitude so
+// adjacent ticks never round to the same label (e.g. EPS 2.4/2.9/3.4 all
+// rendering as "$2"/"$3" duplicates at narrow widths).
+const metricTick = (value: number): string => {
+  const abs = Math.abs(value);
+  if (abs >= 1000) return `$${(value / 1000).toFixed(1)}k`;
+  if (abs >= 100) return `$${value.toFixed(0)}`;
+  if (abs >= 10) return `$${value.toFixed(1)}`;
+  return `$${value.toFixed(2)}`;
+};
+
 export default function DCFChart({ inputs, baseYear }: DCFChartProps) {
   const year0 = baseYear ?? new Date().getFullYear();
   const label = metricLabel(inputs.valuationMetric);
@@ -138,48 +149,52 @@ export default function DCFChart({ inputs, baseYear }: DCFChartProps) {
     value === null ? '—' : formatCurrency(value);
 
   return (
-    <div className="border border-gray-200 rounded-lg p-4 bg-white">
+    <div className="border border-gray-200 rounded-lg p-3 sm:p-4 bg-white min-w-0 overflow-hidden">
       <h5 className="font-medium text-gray-700 mb-1">DCF Projection — play with the inputs</h5>
       <p className="text-xs text-gray-500 mb-2">
         Solid: implied price ({label} × multiple, share-count adjusted). Dashed: projected {label}.
         Updates live as you edit.
       </p>
-      <div className="w-full" style={{ height: 300 }}>
+      <div className="w-full min-w-0" style={{ height: 300 }}>
         <ResponsiveContainer width="100%" height="100%">
-          <ComposedChart data={data} margin={{ top: 8, right: 8, bottom: 4, left: 4 }}>
+          <ComposedChart data={data} margin={{ top: 16, right: 4, bottom: 4, left: 0 }}>
             <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-            <XAxis dataKey="year" tick={{ fontSize: 12 }} />
+            <XAxis dataKey="year" type="category" interval={0} tick={{ fontSize: 11 }} tickMargin={4} />
             <YAxis
               yAxisId="price"
               orientation="left"
-              tick={{ fontSize: 12 }}
+              tick={{ fontSize: 11 }}
               tickFormatter={compactUsd}
-              width={56}
+              tickCount={5}
+              width={48}
               domain={['auto', 'auto']}
             />
             <YAxis
               yAxisId="metric"
               orientation="right"
-              tick={{ fontSize: 12 }}
-              tickFormatter={(value: number) => `$${value.toFixed(0)}`}
-              width={48}
+              tick={{ fontSize: 11 }}
+              tickFormatter={metricTick}
+              tickCount={5}
+              width={44}
               domain={['auto', 'auto']}
             />
             <Tooltip
+              isAnimationActive={false}
+              wrapperStyle={{ pointerEvents: 'none', zIndex: 10 }}
               formatter={(value: number | string, name: string) => [
                 typeof value === 'number' ? formatCurrency(value) : value,
                 name,
               ]}
               labelFormatter={(year: number) => `Year ${year}`}
             />
-            <Legend wrapperStyle={{ fontSize: 12 }} />
+            <Legend wrapperStyle={{ fontSize: 11 }} />
             {Number.isFinite(inputs.currentPrice) && inputs.currentPrice > 0 && (
               <ReferenceLine
                 yAxisId="price"
                 y={inputs.currentPrice}
                 stroke="#111827"
                 strokeDasharray="6 4"
-                label={{ value: 'Current', fontSize: 11, fill: '#111827', position: 'insideTopLeft' }}
+                label={{ value: 'Current', fontSize: 11, fill: '#111827', position: 'insideTopRight', offset: 6 }}
               />
             )}
             {baseFairValue !== null && Number.isFinite(baseFairValue) && (
@@ -188,7 +203,7 @@ export default function DCFChart({ inputs, baseYear }: DCFChartProps) {
                 y={baseFairValue}
                 stroke={CASE_COLORS.base}
                 strokeDasharray="2 4"
-                label={{ value: 'Base FV', fontSize: 11, fill: CASE_COLORS.base, position: 'insideBottomLeft' }}
+                label={{ value: 'Base FV', fontSize: 11, fill: CASE_COLORS.base, position: 'insideBottomRight', offset: 6 }}
               />
             )}
             <Line yAxisId="price" type="monotone" dataKey="bearPrice" name="Bear price" stroke={CASE_COLORS.bear} strokeWidth={2} dot={{ r: 3 }} connectNulls />
@@ -201,24 +216,24 @@ export default function DCFChart({ inputs, baseYear }: DCFChartProps) {
         </ResponsiveContainer>
       </div>
       {sensitivity && baseFairValue !== null && (
-        <div className="mt-3 overflow-x-auto">
-          <table className="w-full text-xs sm:text-sm border border-gray-200 rounded">
+        <div className="mt-3 overflow-x-auto min-w-0">
+          <table className="w-full text-[11px] sm:text-sm border border-gray-200 rounded">
             <thead className="bg-gray-50">
               <tr>
-                <th className="px-2 py-1 text-left font-medium text-gray-600">Base FV sensitivity</th>
-                <th className="px-2 py-1 text-left font-medium text-gray-600">−2× multiple</th>
-                <th className="px-2 py-1 text-left font-medium text-gray-600">+2× multiple</th>
-                <th className="px-2 py-1 text-left font-medium text-gray-600">Growth −2pp</th>
-                <th className="px-2 py-1 text-left font-medium text-gray-600">Growth +2pp</th>
+                <th className="px-1.5 sm:px-2 py-1 text-left font-medium text-gray-600 whitespace-nowrap">Base FV</th>
+                <th className="px-1.5 sm:px-2 py-1 text-left font-medium text-gray-600 whitespace-nowrap">−2× mult</th>
+                <th className="px-1.5 sm:px-2 py-1 text-left font-medium text-gray-600 whitespace-nowrap">+2× mult</th>
+                <th className="px-1.5 sm:px-2 py-1 text-left font-medium text-gray-600 whitespace-nowrap">Growth −2pp</th>
+                <th className="px-1.5 sm:px-2 py-1 text-left font-medium text-gray-600 whitespace-nowrap">Growth +2pp</th>
               </tr>
             </thead>
             <tbody>
               <tr>
-                <td className="px-2 py-1 font-medium text-blue-600">{formatCurrency(baseFairValue)}</td>
-                <td className="px-2 py-1">{sensCell(sensitivity.multipleDown)}</td>
-                <td className="px-2 py-1">{sensCell(sensitivity.multipleUp)}</td>
-                <td className="px-2 py-1">{sensCell(sensitivity.growthDown)}</td>
-                <td className="px-2 py-1">{sensCell(sensitivity.growthUp)}</td>
+                <td className="px-1.5 sm:px-2 py-1 font-medium text-blue-600 whitespace-nowrap">{formatCurrency(baseFairValue)}</td>
+                <td className="px-1.5 sm:px-2 py-1 whitespace-nowrap">{sensCell(sensitivity.multipleDown)}</td>
+                <td className="px-1.5 sm:px-2 py-1 whitespace-nowrap">{sensCell(sensitivity.multipleUp)}</td>
+                <td className="px-1.5 sm:px-2 py-1 whitespace-nowrap">{sensCell(sensitivity.growthDown)}</td>
+                <td className="px-1.5 sm:px-2 py-1 whitespace-nowrap">{sensCell(sensitivity.growthUp)}</td>
               </tr>
             </tbody>
           </table>

@@ -1735,10 +1735,10 @@ export default function StockWatchlist() {
       {/* Edit Modal */}
       {editingStock && editForm && editResults && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-xl p-6 max-w-6xl w-full max-h-[95vh] overflow-y-auto">
+          <div className="bg-white rounded-xl p-4 sm:p-6 max-w-6xl w-full max-h-[95vh] overflow-y-auto overflow-x-hidden">
             <h3 className="text-xl font-semibold mb-4">Edit {editingStock.ticker}</h3>
             
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 [&>*]:min-w-0">
               {/* Left Column - Edit Form */}
               <div className="space-y-4">
                 <h4 className="text-lg font-medium text-gray-800 border-b pb-2">DCF Parameters</h4>
@@ -2072,8 +2072,8 @@ export default function StockWatchlist() {
                   <p className="text-xs text-gray-500 mb-2">
                     Projected metric value by scenario — a case shows “—” until its growth rates and multiple are fully entered.
                   </p>
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-sm border border-gray-200 rounded">
+                  <div className="overflow-x-auto min-w-0">
+                    <table className="w-full text-xs sm:text-sm border border-gray-200 rounded">
                       <thead className="bg-gray-50">
                         <tr>
                           <th className="px-2 py-1 text-left">Year</th>
@@ -2119,8 +2119,8 @@ export default function StockWatchlist() {
                   <p className="text-xs text-gray-500 mb-2">
                     A case shows “—” until its growth rates and multiple are fully entered.
                   </p>
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-sm border border-gray-200 rounded">
+                  <div className="overflow-x-auto min-w-0">
+                    <table className="w-full text-xs sm:text-sm border border-gray-200 rounded">
                       <thead className="bg-gray-50">
                         <tr>
                           <th className="px-2 py-1 text-left">Year</th>
