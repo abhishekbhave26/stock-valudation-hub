@@ -17,6 +17,7 @@ function App() {
   const [activeTab, setActiveTab] = useState<'watchlist' | 'dcf' | 'portfolio' | 'analytics' | 'simulation' | 'about' | 'contact'>('watchlist');
   const [authFormLoading, setAuthFormLoading] = useState(false);
   const [showChangePassword, setShowChangePassword] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [isDarkMode, setIsDarkMode] = useState(false);
 
   useEffect(() => {
@@ -96,8 +97,9 @@ function App() {
   ];
 
   const handleSaveStock = async (stockData: any) => {
+    setSaveError(null);
     if (!user?.email) {
-      alert('Your session has expired. Please sign in again, then re-save the stock.');
+      setSaveError('Your session has expired. Please sign in again, then re-save the stock.');
       return;
     }
     try {
@@ -105,14 +107,14 @@ function App() {
       const { data: existingStock, error: checkError } = await supabase
         .from('saved_stocks')
         .select('id, ticker')
-        .eq('ticker', stockData.ticker)
+        .ilike('ticker', stockData.ticker.trim())
         .eq('user_email', user?.email)
         .limit(1);
 
       if (checkError) throw checkError;
 
       if (existingStock && existingStock.length > 0) {
-        alert(`${stockData.ticker} already exists in your watchlist. Please edit it from the Stock Watchlist tab instead of adding a duplicate.`);
+        setSaveError(`${stockData.ticker} already exists in your watchlist (a saved row with this ticker was found for your account, even if search/filter does not show it). Please edit it from the Stock Watchlist tab instead of adding a duplicate.`);
         return;
       }
 
@@ -129,7 +131,7 @@ function App() {
 
       // Check if adding new stock would exceed limit
       if (currentCount >= WATCHLIST_LIMIT) {
-        alert(`You've reached the maximum limit of ${WATCHLIST_LIMIT} stocks in your watchlist. Please remove some stocks before adding new ones.`);
+        setSaveError(`You've reached the maximum limit of ${WATCHLIST_LIMIT} stocks in your watchlist. Please remove some stocks before adding new ones.`);
         return;
       }
 
@@ -137,7 +139,7 @@ function App() {
       const { error } = await supabase
         .from('saved_stocks')
         .insert([{
-          ticker: stockData.ticker,
+          ticker: stockData.ticker.trim().toUpperCase(),
           current_price: stockData.currentPrice,
           fair_value: stockData.fairValue,
           expected_return: stockData.expectedReturn,
@@ -160,7 +162,7 @@ function App() {
       // visible without opening devtools.
       console.error('Error saving stock:', error);
       const message = error instanceof Error ? error.message : JSON.stringify(error);
-      alert(`Could not save ${stockData.ticker} to your watchlist: ${message}`);
+      setSaveError(`Could not save ${stockData.ticker} to your watchlist: ${message}`);
     }
   };
 
@@ -334,6 +336,12 @@ function App() {
 
       {/* Main Content */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        {saveError && (
+          <div role="alert" className="mb-6 flex items-start justify-between gap-4 rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800">
+            <span>{saveError}</span>
+            <button onClick={() => setSaveError(null)} className="font-semibold hover:underline">Dismiss</button>
+          </div>
+        )}
         {activeTab === 'watchlist' && <StockWatchlist />}
         {activeTab === 'dcf' && <DCFCalculator onSaveStock={handleSaveStock} />}
         {activeTab === 'portfolio' && <PortfolioTracker isDarkMode={isDarkMode} />}
