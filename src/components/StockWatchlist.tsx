@@ -6,7 +6,8 @@ import { formatCurrency, formatPercentage, getPerformanceColor, calculateDCF, ge
 import { DCFInputs, DCFScenarioName } from '../types';
 import { stockPriceService } from '../services/stockPriceService';
 import type { CompanyProfile } from '../services/stockPriceService';
-import { getMarketCap, formatCompactUsd, getSharesOutstandingLabel } from '../utils/companyProfile';
+import { getMarketCap, formatCompactUsd, getSharesOutstandingLabel, parseStoredCompanyProfile, mergeCompanyProfiles } from '../utils/companyProfile';
+import { persistCompanyProfiles } from '../services/companyProfileStore';
 import {
   enqueueRateLimitedSymbols,
   loadPersistedPriceQueue,
@@ -679,10 +680,67 @@ export default function StockWatchlist() {
   // Day Change column and the expandable recent-closes row.
   const [priceHistory, setPriceHistory] = useState<Record<string, { price: number; recordedAt: string }[]>>({});
   // Finnhub company profiles by uppercase ticker (shares outstanding,
-  // market cap, country, industry). Seeded from the 7-day localStorage
-  // cache so market caps paint immediately; missing/stale profiles
-  // fill in in the background (rate-limit aware, see stockPriceService).
+  // market cap, country, industry). Seeded synchronously from each
+  // row's dcf_inputs.companyProfile (Supabase) in loadStocks, so
+  // market caps paint on first render on any device; localStorage is
+  // a secondary cache. Missing/stale (>7d) profiles refresh in the
+  // background and are written back to Supabase, batched.
   const [companyProfiles, setCompanyProfiles] = useState<Record<string, CompanyProfile>>({});
+  // Latest stocks for the profile-persist queue (the effect below is
+  // keyed on the ticker set, so it cannot close over fresh rows).
+  const stocksRef = useRef<SavedStock[]>([]);
+  // Ticker -> timestamp of the profile already persisted (or being
+  // persisted) to Supabase this session, so a profile is written at
+  // most once and never on every render.
+  const persistedProfileRef = useRef<Map<string, number>>(new Map());
+  const pendingProfilePersistRef = useRef<Map<string, CompanyProfile>>(new Map());
+  const profilePersistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Queue profiles that are newer than the copy stored in Supabase
+  // for a debounced batched write-back. Also backfills rows that
+  // have no stored profile yet from this browser's localStorage
+  // cache, so the first load after this ships migrates the whole
+  // watchlist without a single Finnhub call.
+  const queueProfilePersist = useCallback((profiles: Record<string, CompanyProfile>) => {
+    const rowsByTicker = new Map(stocksRef.current.map(stock => [stock.ticker.toUpperCase(), stock]));
+    let queued = false;
+    for (const [ticker, profile] of Object.entries(profiles)) {
+      const row = rowsByTicker.get(ticker);
+      if (!row?.id) continue;
+      const stored = parseStoredCompanyProfile(row.dcf_inputs?.companyProfile, ticker);
+      const already = persistedProfileRef.current.get(ticker) ?? 0;
+      if (profile.timestamp > (stored?.timestamp ?? 0) && profile.timestamp > already) {
+        pendingProfilePersistRef.current.set(ticker, profile);
+        persistedProfileRef.current.set(ticker, profile.timestamp);
+        queued = true;
+      }
+    }
+    if (!queued) return;
+    if (profilePersistTimerRef.current) clearTimeout(profilePersistTimerRef.current);
+    profilePersistTimerRef.current = setTimeout(() => {
+      const pending = pendingProfilePersistRef.current;
+      pendingProfilePersistRef.current = new Map();
+      const rows = new Map(stocksRef.current.map(stock => [stock.ticker.toUpperCase(), stock]));
+      const entries = [...pending.entries()]
+        .map(([ticker, profile]) => {
+          const row = rows.get(ticker);
+          return row?.id
+            ? { row: { id: row.id, ticker: row.ticker, dcfInputs: (row.dcf_inputs ?? null) as Record<string, unknown> | null, profile: null }, profile }
+            : null;
+        })
+        .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+      if (entries.length === 0) return;
+      // Reflect the write locally so a later edit save (which spreads
+      // dcf_inputs) cannot resurrect the older cached profile.
+      setStocks(prev => prev.map(stock => {
+        const profile = pending.get(stock.ticker.toUpperCase());
+        return profile && stock.dcf_inputs
+          ? { ...stock, dcf_inputs: { ...stock.dcf_inputs, companyProfile: profile } }
+          : stock;
+      }));
+      void persistCompanyProfiles(entries);
+    }, 2000);
+  }, []);
   const [expandedHistory, setExpandedHistory] = useState<Set<string>>(new Set());
 
   const PRICE_HISTORY_LIMIT = 1000;
@@ -776,6 +834,21 @@ export default function StockWatchlist() {
           };
         });
         setStocks(enrichedStocks);
+        stocksRef.current = enrichedStocks;
+        // Seed profiles from Supabase (dcf_inputs.companyProfile) so
+        // the Market Cap column is populated on first paint, then
+        // merge this browser's localStorage copies (newest wins) and
+        // queue any local-only profiles for backfill to Supabase.
+        const storedProfiles: Record<string, CompanyProfile> = {};
+        enrichedStocks.forEach(stock => {
+          const profile = parseStoredCompanyProfile(stock.dcf_inputs?.companyProfile, stock.ticker);
+          if (profile) storedProfiles[stock.ticker.toUpperCase()] = profile;
+        });
+        stockPriceService.seedCompanyProfiles(Object.values(storedProfiles));
+        const tickers = enrichedStocks.map(stock => stock.ticker.toUpperCase());
+        const merged = mergeCompanyProfiles(storedProfiles, stockPriceService.getCachedCompanyProfiles(tickers));
+        setCompanyProfiles(prev => mergeCompanyProfiles(prev, merged));
+        queueProfilePersist(merged);
       } else {
         setStocks([]);
       }
@@ -829,7 +902,7 @@ export default function StockWatchlist() {
     } finally {
       setLoading(false);
     }
-  }, [user]);
+  }, [user, queueProfilePersist]);
 
   // NOTE: this effect must stay below the loadStocks definition — its
   // dependency array reads `loadStocks` during render, and reading the
@@ -840,23 +913,31 @@ export default function StockWatchlist() {
     loadStocks();
   }, [loadStocks]);
 
-  // Company profiles for the Market Cap column. Paint from the 7-day
-  // cache first, then fill missing/stale profiles in the background;
-  // the service paces itself under Finnhub's 60/min limit and retries
-  // rate-limited tickers after the window clears, so this never blocks
-  // the table or the price refresh. Keyed on the ticker set so price
-  // updates (which replace row objects) don't retrigger it.
+  useEffect(() => { stocksRef.current = stocks; }, [stocks]);
+
+  // Company profiles for the Market Cap column. loadStocks already
+  // seeded state from Supabase, so this only refreshes profiles that
+  // are missing or older than 7 days, in the background; the service
+  // paces itself under Finnhub's 60/min limit and retries
+  // rate-limited tickers after the window clears, so this never
+  // blocks the table or the price refresh. Fresh copies are written
+  // back to Supabase (batched) for the next cold load / device.
+  // Keyed on the ticker set so price updates (which replace row
+  // objects) don't retrigger it; a newly added stock changes the key
+  // and gets its first profile fetched here.
   const profileTickerKey = stocks.map(stock => stock.ticker.toUpperCase()).sort().join(',');
   useEffect(() => {
     if (!profileTickerKey) return;
     const tickers = profileTickerKey.split(',');
-    setCompanyProfiles(prev => ({ ...stockPriceService.getCachedCompanyProfiles(tickers), ...prev }));
+    setCompanyProfiles(prev => mergeCompanyProfiles(stockPriceService.getCachedCompanyProfiles(tickers), prev));
     let cancelled = false;
     stockPriceService.fetchCompanyProfiles(tickers, profiles => {
-      if (!cancelled) setCompanyProfiles(prev => ({ ...prev, ...profiles }));
+      if (cancelled) return;
+      setCompanyProfiles(prev => mergeCompanyProfiles(prev, profiles));
+      queueProfilePersist(profiles);
     });
     return () => { cancelled = true; };
-  }, [profileTickerKey]);
+  }, [profileTickerKey, queueProfilePersist]);
 
   // Cancel any running queue drain when the component unmounts, so a
   // stale drain can't write state after the page is gone.

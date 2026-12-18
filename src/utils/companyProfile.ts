@@ -169,3 +169,42 @@ export function buildAllocationSlices(
     .map(([name, value]) => ({ name, value, weightPercent: (value / totalValue) * 100 }))
     .sort((a, b) => b.value - a.value);
 }
+
+/**
+ * Validate a profile read back from dcf_inputs.companyProfile JSONB.
+ * Anything malformed (older rows have no profile at all) returns
+ * null — the row then simply refetches in the background.
+ */
+export function parseStoredCompanyProfile(value: unknown, ticker: string): CompanyProfile | null {
+  if (!value || typeof value !== 'object') return null;
+  const raw = value as Record<string, unknown>;
+  const timestamp = typeof raw.timestamp === 'number' && Number.isFinite(raw.timestamp) ? raw.timestamp : null;
+  if (timestamp === null) return null;
+  const strOrNull = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
+  const posOrNull = (v: unknown): number | null =>
+    typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null;
+  return {
+    symbol: ticker.toUpperCase(),
+    name: strOrNull(raw.name),
+    country: strOrNull(raw.country),
+    industry: strOrNull(raw.industry),
+    currency: strOrNull(raw.currency),
+    sharesOutstandingMillions: posOrNull(raw.sharesOutstandingMillions),
+    marketCapMillions: posOrNull(raw.marketCapMillions),
+    timestamp,
+  };
+}
+
+/** Merge profile maps, newest timestamp wins per ticker. */
+export function mergeCompanyProfiles(
+  ...maps: Record<string, CompanyProfile>[]
+): Record<string, CompanyProfile> {
+  const merged: Record<string, CompanyProfile> = {};
+  for (const map of maps) {
+    for (const [ticker, profile] of Object.entries(map)) {
+      const key = ticker.toUpperCase();
+      if (!merged[key] || profile.timestamp > merged[key].timestamp) merged[key] = profile;
+    }
+  }
+  return merged;
+}

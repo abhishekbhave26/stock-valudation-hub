@@ -16,6 +16,26 @@ export interface DCFScenarioInputs {
   valuationMultiple: number;
 }
 
+/**
+ * Cached Finnhub company profile persisted inside the saved row's
+ * dcf_inputs JSONB (no schema change). Shares outstanding / market
+ * cap are in MILLIONS, as Finnhub reports them. This is a cache,
+ * not a valuation input: market cap is computed at render time as
+ * sharesOutstandingMillions x current stored price (ADR-corrected),
+ * so it is instant on first paint and shared across devices.
+ * Refreshed in the background when older than 7 days. */
+export interface StoredCompanyProfile {
+  symbol: string;
+  name: string | null;
+  country: string | null;
+  industry: string | null;
+  currency: string | null;
+  sharesOutstandingMillions: number | null;
+  marketCapMillions: number | null;
+  /** Epoch ms of the Finnhub fetch that produced this copy. */
+  timestamp: number;
+}
+
 export interface DCFInputs {
   ticker: string;
   currentPrice: number;
@@ -52,6 +72,10 @@ export interface DCFInputs {
    *  other region. Blank until set — unlike category, a missing region is
    *  never flagged in the watchlist. */
   region?: string[];
+  /** Cached company profile (see StoredCompanyProfile). Written by
+   *  the profile-cache refresh, preserved verbatim by edit saves;
+   *  never edited in the form. */
+  companyProfile?: StoredCompanyProfile;
 }
 
 export interface DCFResults {
