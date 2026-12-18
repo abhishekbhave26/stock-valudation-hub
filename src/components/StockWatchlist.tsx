@@ -21,6 +21,7 @@ import { useTaxonomy } from '../hooks/useTaxonomy';
 import TaxonomyManager from './TaxonomyManager';
 import TaxonomyMultiSelect from './TaxonomyMultiSelect';
 import NumericInput from './NumericInput';
+import DCFChart from './DCFChart';
 import { normalizeStringList, firstSortedValue } from '../utils/taxonomy';
 import { format, differenceInDays } from 'date-fns';
 import { downloadCsv } from '../utils/csv';
@@ -388,7 +389,20 @@ const StockWatchlistRow = memo(function StockWatchlistRow({
 
   return (
     <React.Fragment>
-    <tr className="hover:bg-gray-50">
+    {/* Clicking anywhere on the row opens the same Edit dialog as the
+        pencil button. Clicks on interactive elements inside the row
+        (favorite star, history chevron, edit/delete buttons, links,
+        form controls) keep their own behavior and never open edit;
+        a click that ends a text selection is also ignored. */}
+    <tr
+      className="hover:bg-blue-50 cursor-pointer"
+      title={`Click to edit ${stock.ticker}`}
+      onClick={(event) => {
+        if ((event.target as HTMLElement).closest('button, a, input, select, textarea, [role="button"]')) return;
+        if (window.getSelection()?.toString()) return;
+        onEdit(stock);
+      }}
+    >
       <td className="px-3 sm:px-6 py-4 whitespace-nowrap">
         <div className="flex items-center gap-2">
           <button
@@ -2037,6 +2051,14 @@ export default function StockWatchlist() {
                   </div>
                 </div>
                 
+                {/* Live DCF visualization of the edit form state —
+                    editing any input on the left moves the bear/base/
+                    bull price and metric paths immediately. */}
+                <DCFChart
+                  inputs={editForm}
+                  baseYear={new Date(editingStock.updatedAt).getFullYear()}
+                />
+
                 {/* 5-Year Projections Table — projected metric value for
                     all three cases, each in its scenario color. A case
                     shows "—" until its growth rates and multiple are
